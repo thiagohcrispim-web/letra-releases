@@ -1,0 +1,73 @@
+[package]
+name = "letra"
+version = "0.1.0"
+description = "Gerenciador, editor e conversor de fontes para Windows — CrispyPixel"
+authors = ["Thiago Crispim <thiago@crispypixel.com>"]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/thiagohcrispim-web/letra"
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+# Tauri
+tauri = { version = "2.0", features = ["macros", "updater", "tray-icon", "global-shortcut", "fs", "dialog", "shell", "clipboard"] }
+tauri-plugin-fs = "2.0"
+tauri-plugin-dialog = "2.0"
+tauri-plugin-shell = "2.0"
+tauri-plugin-clipboard = "2.0"
+tauri-plugin-opener = "2.0"
+tauri-plugin-global-shortcut = "2.0"
+tauri-plugin-updater = "2.0"
+tauri-plugin-process = "2.0"
+tauri-plugin-os = "2.0"
+
+# Serialização
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_bytes = "0.11"
+
+# Banco de dados
+rusqlite = { version = "0.32", features = ["bundled", "fts5", "chrono", "uuid"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.0", features = ["serde", "v4", "v7"] }
+
+# Fontes
+skrifa = "0.6"
+read-fonts = "0.6"
+write-fonts = "0.6"
+font-types = "0.6"
+fontspector = "0.6"
+
+# Windows API
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_Security",
+] }
+
+# Utilitários
+anyhow = "1.0"
+thiserror = "1.0"
+tracing = { version = "0.1", features = ["std"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
+rayon = "1.10"
+notify = { version = "6.1", features = ["full"] }
+walkdir = "2.0"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+tempfile = "3.10"
+directories = "5.0"
+url = "2.0"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "blocking"] }
+base64 = { version = "0.22", features = ["std"] }
+csscolorparser = "0.3"
+tiny-skia = "0.8"
+kurbo = "0.9"
+
+# Sidecar
+tokio = { version = "1.0", features = ["full"] }
+tokio-util = { version = "0.7", features = ["full"] }

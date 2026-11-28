@@ -1,0 +1,120 @@
+import { invoke, listen, EventCallback, UnlistenFn } from '@tauri-apps/api/core'
+import { convertFileSrc } from '@tauri-apps/api/core'
+
+export interface TauriError extends Error {
+  code?: string
+  __tauri_error?: true
+}
+
+export function isTauriError(error: unknown): error is TauriError {
+  return error instanceof Error && '__tauri_error' in error
+}
+
+export async function invokeSafe<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args)
+  } catch (error) {
+    if (isTauriError(error)) {
+      console.error(`[Tauri] ${command} failed:`, error.message)
+    }
+    throw error
+  }
+}
+
+export function createEventListener<T>(event: string, handler: EventCallback<T>): Promise<UnlistenFn> {
+  return listen<T>(event, handler)
+}
+
+export function toFileUrl(path: string): string {
+  return convertFileSrc(path)
+}
+
+export const COMMANDS = {
+  // App
+  get_version: 'get_version',
+  open_external: 'open_external',
+
+  // Library / Indexing
+  add_folder: 'add_folder',
+  remove_folder: 'remove_folder',
+  list_folders: 'list_folders',
+  start_indexing: 'start_indexing',
+  stop_indexing: 'stop_indexing',
+  get_indexing_status: 'get_indexing_status',
+
+  // Fonts / Faces
+  list_families: 'list_families',
+  list_faces: 'list_faces',
+  get_face: 'get_face',
+  search_faces: 'search_faces',
+
+  // Activation
+  activate_face: 'activate_face',
+  deactivate_face: 'deactivate_face',
+  activate_family: 'activate_family',
+  deactivate_family: 'deactivate_family',
+  activate_collection: 'activate_collection',
+  deactivate_collection: 'deactivate_collection',
+  get_active_faces: 'get_active_faces',
+  pin_face: 'pin_face',
+  unpin_face: 'unpin_face',
+
+  // Collections
+  create_collection: 'create_collection',
+  update_collection: 'update_collection',
+  delete_collection: 'delete_collection',
+  list_collections: 'list_collections',
+  add_face_to_collection: 'add_face_to_collection',
+  remove_face_from_collection: 'remove_face_from_collection',
+
+  // Tags / Favorites
+  add_tag: 'add_tag',
+  remove_tag: 'remove_tag',
+  list_tags: 'list_tags',
+  toggle_favorite: 'toggle_favorite',
+
+  // Health
+  find_duplicates: 'find_duplicates',
+  find_conflicts: 'find_conflicts',
+  list_corrupt: 'list_corrupt',
+  list_missing: 'list_missing',
+
+  // Preview / Glyphs
+  get_glyphs: 'get_glyphs',
+  get_glyph_svg: 'get_glyph_svg',
+  get_font_metadata: 'get_font_metadata',
+  get_variable_axes: 'get_variable_axes',
+  get_named_instances: 'get_named_instances',
+  get_opentype_features: 'get_opentype_features',
+
+  // Studio / Glyph Editing
+  create_glyph_project: 'create_glyph_project',
+  get_glyph_project: 'get_glyph_project',
+  update_glyph_edit: 'update_glyph_edit',
+  generate_edited_font: 'generate_edited_font',
+  export_glyphs_svg: 'export_glyphs_svg',
+  import_glyphs_svg: 'import_glyphs_svg',
+
+  // Converter / Sidecar
+  convert_fonts: 'convert_fonts',
+  get_conversion_status: 'get_conversion_status',
+  generate_web_kit: 'generate_web_kit',
+
+  // Online (Google Fonts, Fontsource)
+  search_google_fonts: 'search_google_fonts',
+  search_fontsource: 'search_fontsource',
+  download_and_activate_google_font: 'download_and_activate_google_font',
+  download_and_activate_fontsource: 'download_and_activate_fontsource',
+
+  // DaFont
+  intercept_dafont_download: 'intercept_dafont_download',
+
+  // System
+  open_folder_dialog: 'open_folder_dialog',
+  open_file_dialog: 'open_file_dialog',
+  save_file_dialog: 'save_file_dialog',
+  show_in_folder: 'show_in_folder',
+  copy_to_clipboard: 'copy_to_clipboard',
+} as const
+
+export type CommandName = keyof typeof COMMANDS

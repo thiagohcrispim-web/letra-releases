@@ -1,0 +1,207 @@
+-- Letra Database Schema
+-- SQLite + FTS5 para busca rápida
+
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA cache_size = -32768; -- 32MB
+PRAGMA temp_store = MEMORY;
+PRAGMA foreign_keys = ON;
+
+-- Pastas monitoradas
+CREATE TABLE IF NOT EXISTS folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL UNIQUE,
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    watch INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_folders_path ON folders(path);
+
+-- Arquivos de fonte encontrados
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    size INTEGER NOT NULL,
+    mtime INTEGER NOT NULL,
+    hash TEXT NOT NULL, -- xxHash64 hex
+    format TEXT NOT NULL, -- TTF, OTF, TTC, WOFF, WOFF2
+    status TEXT NOT NULL DEFAULT 'ok', -- ok, corrupt, duplicate, missing
+    error TEXT,
+    indexed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id);
+CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash);
+CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
+
+-- Faces (cada face em um arquivo, ex: .ttc pode ter várias)
+CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    face_index INTEGER NOT NULL DEFAULT 0,
+
+    -- Nomes
+    family TEXT NOT NULL,
+    subfamily TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    postscript_name TEXT NOT NULL UNIQUE,
+
+    -- Classificação
+    weight INTEGER NOT NULL DEFAULT 400, -- 100-900
+    width INTEGER NOT NULL DEFAULT 100,  -- 50-200
+    italic INTEGER NOT NULL DEFAULT 0,   -- boolean
+    classification TEXT, -- serif, sans, script, display, mono, handwriting
+    is_variable INTEGER NOT NULL DEFAULT 0,
+
+    -- Métricas
+    glyph_count INTEGER NOT NULL DEFAULT 0,
+
+    -- Metadados
+    designer TEXT,
+    foundry TEXT,
+    version TEXT,
+    license TEXT,
+    embedding_flags INTEGER, -- bits: installable, preview/print, editable, no-subsetting
+
+    -- Suporte
+    scripts TEXT NOT NULL DEFAULT '[]', -- JSON array: ["Latn", "Cyrl", ...]
+    axes_json TEXT NOT NULL DEFAULT '{}', -- JSON: { "wght": {"min":100,"max":900,"default":400} }
+    features_json TEXT NOT NULL DEFAULT '{}', -- JSON: { "liga": true, "kern": true, ... }
+
+    status TEXT NOT NULL DEFAULT 'ok', -- ok, corrupt
+
+    UNIQUE(file_id, face_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_faces_family ON faces(family);
+CREATE INDEX IF NOT EXISTS idx_faces_postscript ON faces(postscript_name);
+CREATE INDEX IF NOT EXISTS idx_faces_classification ON faces(classification);
+CREATE INDEX IF NOT EXISTS idx_faces_variable ON faces(is_variable);
+CREATE INDEX IF NOT EXISTS idx_faces_status ON faces(status);
+
+-- FTS5 para busca rápida
+CREATE VIRTUAL TABLE IF NOT EXISTS faces_fts USING fts5(
+    family,
+    full_name,
+    designer,
+    foundry,
+    tags,
+    content='faces',
+    content_rowid='id',
+    tokenize='porter unicode61'
+);
+
+-- Triggers para manter FTS sincronizado
+CREATE TRIGGER IF NOT EXISTS faces_fts_insert AFTER INSERT ON faces BEGIN
+    INSERT INTO faces_fts(rowid, family, full_name, designer, foundry, tags)
+    VALUES (new.id, new.family, new.full_name, COALESCE(new.designer, ''), COALESCE(new.foundry, ''), '');
+END;
+
+CREATE TRIGGER IF NOT EXISTS faces_fts_update AFTER UPDATE ON faces BEGIN
+    UPDATE faces_fts SET
+        family = new.family,
+        full_name = new.full_name,
+        designer = COALESCE(new.designer, ''),
+        foundry = COALESCE(new.foundry, ''),
+        tags = ''
+    WHERE rowid = new.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS faces_fts_delete AFTER DELETE ON faces BEGIN
+    DELETE FROM faces_fts WHERE rowid = old.id;
+END;
+
+-- Coleções do usuário
+CREATE TABLE IF NOT EXISTS collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#e87d1a',
+    icon TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Fontes nas coleções (many-to-many)
+CREATE TABLE IF NOT EXISTS collection_faces (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (collection_id, face_id)
+);
+
+-- Tags livres
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS face_tags (
+    face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (face_id, tag_id)
+);
+
+-- Favoritos
+CREATE TABLE IF NOT EXISTS favorites (
+    face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Ativações (para restaurar ao abrir)
+CREATE TABLE IF NOT EXISTS activations (
+    face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
+    activated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    pinned INTEGER NOT NULL DEFAULT 0 -- boolean: fixada para restaurar na inicialização
+);
+
+-- Projetos de edição de glifos (Letra Studio)
+CREATE TABLE IF NOT EXISTS glyph_projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    new_family_name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS glyph_edits (
+    project_id INTEGER NOT NULL REFERENCES glyph_projects(id) ON DELETE CASCADE,
+    glyph_id TEXT NOT NULL, -- ex: "gid65" ou "A"
+    unicode INTEGER NOT NULL,
+    path_data TEXT NOT NULL, -- SVG path data
+    advance_width INTEGER NOT NULL,
+    lsb INTEGER NOT NULL,
+    edited_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (project_id, glyph_id)
+);
+
+-- Views úteis
+CREATE VIEW IF NOT EXISTS v_family_summary AS
+SELECT
+    f.family,
+    COUNT(DISTINCT f.id) as face_count,
+    COUNT(DISTINCT f.file_id) as file_count,
+    GROUP_CONCAT(DISTINCT f.format) as formats,
+    MAX(f.is_variable) as has_variable,
+    SUM(CASE WHEN a.face_id IS NOT NULL THEN 1 ELSE 0 END) as active_count,
+    SUM(CASE WHEN fav.face_id IS NOT NULL THEN 1 ELSE 0 END) as favorite_count
+FROM faces f
+LEFT JOIN activations a ON f.id = a.face_id
+LEFT JOIN favorites fav ON f.id = fav.face_id
+WHERE f.status = 'ok'
+GROUP BY f.family;
+
+-- Configurações do app (key-value)
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Inserir configurações padrão
+INSERT OR IGNORE INTO settings (key, value) VALUES
+    ('theme', 'system'),
+    ('auto_start', 'false'),
+    ('watch_folders', 'true'),
+    ('lazy_preview', 'true'),
+    ('show_adobe_warning', 'true');

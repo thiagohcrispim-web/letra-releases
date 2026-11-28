@@ -1,0 +1,105 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Letra",
+  "version": "0.1.0",
+  "identifier": "com.crispypixel.letra",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Letra",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 700,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true,
+        "transparent": false,
+        "visible": false,
+        "theme": "default"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' data: https://fonts.googleapis.com https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://api.github.com https://raw.githubusercontent.com;"
+    },
+    "trayIcon": {
+      "iconPath": "icons/tray-icon.png",
+      "iconAsTemplate": true,
+      "menu": [
+        { "id": "show", "text": "Mostrar Letra", "enabled": true },
+        { "id": "separator1", "text": "", "enabled": false },
+        { "id": "activate-pinned", "text": "Ativar fontes fixadas", "enabled": true },
+        { "id": "deactivate-all", "text": "Desativar todas", "enabled": true },
+        { "id": "separator2", "text": "", "enabled": false },
+        { "id": "quit", "text": "Sair", "enabled": true }
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "wix": {
+        "language": "pt-BR",
+        "template": "wix/main.wxs"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installMode": "perUser",
+        "allowToChangeInstallPath": true,
+        "createDesktopShortcut": true,
+        "createStartMenuShortcut": true,
+        "shortcutName": "Letra",
+        "licenseFile": "LICENSE",
+        "displayLanguageSelector": false,
+        "languages": ["Portuguese (Brazil)"]
+      },
+      "certificateThumbprint": "",
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com"
+    },
+    "macOS": {
+      "entitlements": null,
+      "exceptionDomain": "",
+      "frameworks": [],
+      "providerShortName": null,
+      "signingIdentity": null,
+      "category": "public.app-category.developer-tools"
+    },
+    "longDescription": "Letra — Gerenciador, editor e conversor de fontes para Windows. Suas fontes, na mão.",
+    "shortDescription": "Gerenciador de fontes para designers",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "copyright": "© 2026 CrispyPixel",
+    "category": "DeveloperTools",
+    "externalBin": ["letra-tools.exe"]
+  },
+  "plugins": {
+    "fs": {
+      "scope": {
+        "allowed": ["$APPDATA/Letra/*", "$TEMP/letra-*"]
+      }
+    },
+    "updater": {
+      "active": true,
+      "endpoints": ["https://github.com/thiagohcrispim-web/letra-releases/releases/latest/download/latest.json"],
+      "dialog": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZCNjJEMTJFMkYzQzY0QzUKUldRbVlXSnJjM1JwYjI0bExtRnRZV3hwTG1GdFltRnpkQzVqYjNWdWRDQk5aVzUwCk5YbHBZVzVrYjNkdVkyOXRMM0J5YVc1bkxYQnNZVzVrCg=="
+    }
+  }
+}
