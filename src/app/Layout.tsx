@@ -52,7 +52,12 @@ export function Layout() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        // Busca unificada: Biblioteca · Google · Fontsource (+ atalho para o DaFont).
+        e.preventDefault()
+        const q = useStore.getState().searchQuery
+        navigate(`/online?tab=all&q=${encodeURIComponent(q)}`)
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         if (location.pathname !== '/') navigate('/')
         searchRef.current?.focus()

@@ -12,6 +12,47 @@ pub struct Database {
 }
 
 impl Database {
+    /// Tudo o que a tela Saúde mostra, numa consulta só. Só lê: nada é apagado aqui.
+    pub async fn health_lists(&self) -> Result<serde_json::Value> {
+        use serde_json::json;
+        self.with_connection(move |conn| {
+            let group = |sql: &str, key: usize, map: &dyn Fn(&rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value>| -> Result<Vec<serde_json::Value>> {
+                let mut stmt = conn.prepare(sql)?;
+                let mut rows = stmt.query([])?;
+                let mut groups: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
+                while let Some(r) = rows.next()? {
+                    let k: String = r.get(key)?;
+                    let item = map(r)?;
+                    match groups.last_mut() { Some((last, items)) if *last == k => items.push(item), _ => groups.push((k, vec![item])) }
+                }
+                Ok(groups.into_iter().map(|(k, items)| json!({"key": k, "items": items})).collect())
+            };
+            // Cópias idênticas (mesmo hash). A mais nova vem primeiro.
+            let duplicates = group(
+                "SELECT hash, id, path, mtime, size, status FROM files WHERE status IN ('ok','duplicate')
+                 AND hash IN (SELECT hash FROM files WHERE status IN ('ok','duplicate') GROUP BY hash HAVING COUNT(*) > 1)
+                 ORDER BY hash, mtime DESC", 0,
+                &|r| Ok(json!({"fileId": r.get::<_, i64>(1)?, "path": r.get::<_, String>(2)?, "mtime": r.get::<_, i64>(3)?, "size": r.get::<_, i64>(4)?, "status": r.get::<_, String>(5)?})))?;
+            // Mesmo PostScript, arquivos diferentes: a causa clássica de "a fonte mudou sozinha".
+            let conflicts = group(
+                "SELECT f.postscript_name, f.id, fi.path, COALESCE(f.version,''), fi.mtime FROM faces f JOIN files fi ON fi.id = f.file_id
+                 WHERE fi.status IN ('ok','duplicate') AND f.postscript_name IN (
+                   SELECT f2.postscript_name FROM faces f2 JOIN files x ON x.id = f2.file_id WHERE x.status IN ('ok','duplicate')
+                   GROUP BY f2.postscript_name HAVING COUNT(DISTINCT x.hash) > 1)
+                 ORDER BY f.postscript_name, fi.mtime DESC", 0,
+                &|r| Ok(json!({"faceId": r.get::<_, i64>(1)?, "path": r.get::<_, String>(2)?, "version": r.get::<_, String>(3)?, "mtime": r.get::<_, i64>(4)?})))?;
+            let mut stmt = conn.prepare("SELECT id, path, COALESCE(error,'') FROM files WHERE status='corrupt' ORDER BY path")?;
+            let corrupt = stmt.query_map([], |r| Ok(json!({"fileId": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "error": r.get::<_, String>(2)?})))?.collect::<Result<Vec<_>, _>>()?;
+            // Faltando: o arquivo sumiu do disco. Mostra em quantas coleções a fonte estava.
+            let mut stmt = conn.prepare("SELECT f.id, f.full_name, fi.path, (SELECT COUNT(*) FROM collection_faces cf WHERE cf.face_id = f.id)
+                FROM faces f JOIN files fi ON fi.id = f.file_id WHERE fi.status='missing' ORDER BY f.full_name")?;
+            let missing = stmt.query_map([], |r| Ok(json!({"faceId": r.get::<_, i64>(0)?, "fullName": r.get::<_, String>(1)?, "path": r.get::<_, String>(2)?, "collections": r.get::<_, i64>(3)?})))?.collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare("SELECT id, path FROM files WHERE status='ignored' ORDER BY path")?;
+            let ignored = stmt.query_map([], |r| Ok(json!({"fileId": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?})))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({"duplicates": duplicates, "conflicts": conflicts, "corrupt": corrupt, "missing": missing, "ignored": ignored}))
+        }).await
+    }
+
     pub async fn health_report(&self) -> Result<serde_json::Value> {
         self.with_connection(move |conn| {
             let duplicate_groups: i64 = conn.query_row("SELECT COUNT(*) FROM (SELECT hash FROM files WHERE status='duplicate' GROUP BY hash)", [], |r| r.get(0))?;

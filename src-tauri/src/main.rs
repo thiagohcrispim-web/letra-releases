@@ -10,6 +10,7 @@ mod indexer;
 mod glyphs;
 mod sidecar;
 mod system;
+mod online;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -173,6 +174,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::toggle_favorite,
             commands::set_favorites,
             // Health
+            commands::health_lists,
+            commands::online_catalog,
+            commands::install_online_family,
             commands::find_duplicates,
             commands::find_conflicts,
             commands::list_corrupt,
@@ -202,12 +206,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::get_conversion_status,
             commands::generate_web_kit,
             // Online
-            commands::search_google_fonts,
-            commands::search_fontsource,
-            commands::download_and_activate_google_font,
-            commands::download_and_activate_fontsource,
             // DaFont
-            commands::intercept_dafont_download,
+            commands::open_dafont_window,
+            commands::import_dafont_zip,
             // System
             commands::open_folder_dialog,
             commands::open_file_dialog,

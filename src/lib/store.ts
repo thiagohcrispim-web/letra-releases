@@ -74,6 +74,8 @@ export interface LibraryFilters {
   activeOnly: boolean
   favoritesOnly: boolean
   ptBrOnly: boolean
+  /** Só fontes livres para uso comercial (Google/Fontsource, OFL/Apache, ou selo do DaFont). */
+  commercialOnly: boolean
   supportsText: string
   weightRange: [number, number]
   widthRange: [number, number]
@@ -174,10 +176,6 @@ interface AppState {
   conversionProgress: number
 
   // Online
-  googleFontsResults: FontFace[]
-  fontsourceResults: FontFace[]
-  searchGoogleFonts: (query: string) => Promise<void>
-  searchFontsource: (query: string) => Promise<void>
 
   // Studio actions
   createGlyphProject: (params: { sourceFaceId: number; newFamilyName: string }) => Promise<void>
@@ -259,8 +257,6 @@ interface AppState {
   setConverting: (converting: boolean) => void
   setConversionProgress: (progress: number) => void
 
-  setGoogleFontsResults: (results: FontFace[]) => void
-  setFontsourceResults: (results: FontFace[]) => void
 
   setDuplicates: (groups: FontFace[][]) => void
   setConflicts: (groups: FontFace[][]) => void
@@ -276,6 +272,7 @@ const defaultFilters: LibraryFilters = {
   activeOnly: false,
   favoritesOnly: false,
   ptBrOnly: false,
+  commercialOnly: false,
   supportsText: '',
   weightRange: [100, 900] as [number, number],
   widthRange: [50, 200] as [number, number],
@@ -315,16 +312,12 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   previewTracking: 0,
   previewBgColor: 'transparent',
   previewFgColor: 'currentColor',
-  searchGoogleFonts: async () => {},
-  searchFontsource: async () => {},
   compareFaceIds: [],
   posterFaceId: null,
   currentProject: null,
   glyphEdits: new Map(),
   converting: false,
   conversionProgress: 0,
-  googleFontsResults: [],
-  fontsourceResults: [],
   duplicates: [],
   conflicts: [],
   corruptFonts: [],
@@ -348,7 +341,7 @@ type AppActionKeys =
   | 'setPreviewColors' | 'toggleCompare' | 'clearCompare' | 'setPosterMode'
   | 'setCurrentProject' | 'updateGlyphEdit' | 'removeGlyphEdit'
   | 'setConverting' | 'setConversionProgress'
-  | 'setGoogleFontsResults' | 'setFontsourceResults'
+ 
   | 'setDuplicates' | 'setConflicts' | 'setCorruptFonts' | 'setMissingFonts'
   | 'createGlyphProject' | 'generateEditedFont' | 'exportGlyphsSvg' | 'importGlyphsSvg'
   | 'reset';
@@ -604,14 +597,6 @@ export const useStore = create<AppState>()(
     setConverting: (converting) => set({ converting }),
     setConversionProgress: (conversionProgress) => set({ conversionProgress }),
 
-    setGoogleFontsResults: (googleFontsResults) => set({ googleFontsResults }),
-    setFontsourceResults: (fontsourceResults) => set({ fontsourceResults }),
-    searchGoogleFonts: async (query) => {
-      set({ googleFontsResults: await invokeSafe<FontFace[]>(COMMANDS.search_google_fonts, { query }) })
-    },
-    searchFontsource: async (query) => {
-      set({ fontsourceResults: await invokeSafe<FontFace[]>(COMMANDS.search_fontsource, { query }) })
-    },
 
     setDuplicates: (duplicates) => set({ duplicates }),
     setConflicts: (conflicts) => set({ conflicts }),

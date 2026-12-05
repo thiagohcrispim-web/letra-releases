@@ -66,6 +66,7 @@ export function faceMatches(face: FontFace, ctx: FilterContext): boolean {
   if (f.activeOnly && !ctx.activeIds.has(face.id)) return false
   if (f.favoritesOnly && !ctx.favoriteIds.has(face.id)) return false
   if (f.ptBrOnly && !face.scripts.includes('pt-BR')) return false
+  if (f.commercialOnly && licenseCategory(face) !== 'free') return false
   if (f.italic !== null && face.italic !== f.italic) return false
   if (face.weight < f.weightRange[0] || face.weight > f.weightRange[1]) return false
   if (face.width < f.widthRange[0] || face.width > f.widthRange[1]) return false
@@ -85,6 +86,16 @@ export function filterFamilies(families: FamilyGroup[], ctx: FilterContext): Fam
 }
 
 export function hasActiveFilters(f: LibraryFilters): boolean {
-  return f.classification.length > 0 || f.variableOnly || f.activeOnly || f.favoritesOnly || f.ptBrOnly ||
+  return f.classification.length > 0 || f.variableOnly || f.activeOnly || f.favoritesOnly || f.ptBrOnly || f.commercialOnly ||
     f.italic !== null || f.weightRange[0] > 100 || f.weightRange[1] < 900 || f.widthRange[0] > 50 || f.widthRange[1] < 200
+}
+
+/** Categoria de licença: selo da origem (Google, Fontsource, DaFont) ou texto de licença da própria fonte. */
+export function licenseCategory(face: FontFace): 'free' | 'personal' | 'check' {
+  if (face.licenseHint === 'Livre comercial') return 'free'
+  if (face.licenseHint === 'Uso pessoal') return 'personal'
+  if (face.source === 'Google' || face.source === 'Fontsource') return 'free'
+  const text = (face.license ?? '').toLowerCase()
+  if (/open font license|ofl|apache license|public domain|ubuntu font licen/.test(text)) return 'free'
+  return 'check'
 }

@@ -7,33 +7,6 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::AppState;
 
-fn google_fonts_key() -> Result<String, String> {
-    if let Ok(key) = std::env::var("GOOGLE_FONTS_API_KEY") { return Ok(key); }
-    #[cfg(debug_assertions)]
-    {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Chaves/GOOGLE DEV API KEY.txt");
-        if let Ok(key) = std::fs::read_to_string(path) {
-            let key = key.trim().to_string();
-            if !key.is_empty() { return Ok(key); }
-        }
-    }
-    Err("Defina GOOGLE_FONTS_API_KEY para usar o catálogo Google Fonts".into())
-}
-
-async fn download_with_progress(app: &AppHandle, source: &str, key: &str, url: &str) -> Result<Vec<u8>, String> {
-    let response = reqwest::get(url).await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
-    let total = response.content_length();
-    let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"downloading","received":0,"total":total}));
-    let mut response = response;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > 128 * 1024 * 1024 { return Err("Fonte excede 128 MB".into()); }
-        let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"downloading","received":bytes.len(),"total":total}));
-    }
-    let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"indexing","received":bytes.len(),"total":total}));
-    Ok(bytes)
-}
 
 #[command]
 pub async fn get_version() -> Result<String, String> {
@@ -323,6 +296,11 @@ pub async fn toggle_favorite(state: State<'_, AppState>, face_id: i64) -> Result
 
 // Health
 #[command]
+pub async fn health_lists(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    state.db.health_lists().await.map_err(|e| e.to_string())
+}
+
+#[command]
 pub async fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<Vec<crate::db::FontFile>>, String> {
     state.db.find_duplicates().await.map_err(|e| e.to_string())
 }
@@ -486,84 +464,95 @@ pub async fn generate_web_kit(state: State<'_, AppState>, face_ids: Vec<i64>, ou
     crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.generate_web_kit(fonts, output, None).await.map_err(|e| e.to_string())
 }
 
-// Online (Google Fonts, Fontsource)
+// Online (Google Fonts, Fontsource) — só APIs oficiais.
 #[command]
-pub async fn search_google_fonts(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
-    let key = google_fonts_key()?;
-    let response: serde_json::Value = reqwest::Client::new().get("https://www.googleapis.com/webfonts/v1/webfonts")
-        .query(&[("key", key), ("sort", "popularity".to_string())]).send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    let needle = query.to_lowercase();
-    Ok(response["items"].as_array().into_iter().flatten().filter(|item| item["family"].as_str().unwrap_or_default().to_lowercase().contains(&needle)).take(50).cloned().collect())
+pub async fn online_catalog(source: String, refresh: Option<bool>) -> Result<Vec<crate::online::CatalogItem>, String> {
+    if !matches!(source.as_str(), "google" | "fontsource") { return Err("Origem desconhecida".into()); }
+    crate::online::catalog(&source, refresh.unwrap_or(false)).await.map_err(|e| format!("{e:#}"))
 }
 
+/// Um clique: baixa a família inteira, indexa e ativa. Emite `download-progress`.
 #[command]
-pub async fn search_fontsource(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
-    let response: Vec<serde_json::Value> = reqwest::Client::new().get("https://api.fontsource.org/v1/fonts")
-        .query(&[("family", query)]).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    Ok(response.into_iter().take(50).collect())
+pub async fn install_online_family(app: AppHandle, state: State<'_, AppState>, source: String, id: String) -> Result<Vec<i64>, String> {
+    if !matches!(source.as_str(), "google" | "fontsource") { return Err("Origem desconhecida".into()); }
+    let key = format!("{source}:{id}");
+    let faces = crate::online::download_family(&state.db, &source, &id, |done, total| {
+        let _ = app.emit("download-progress", serde_json::json!({"key": key, "done": done, "total": total}));
+    }).await.map_err(|e| format!("{e:#}"))?;
+    if faces.is_empty() { return Err("Nenhum arquivo legível na família".into()); }
+    let ids = faces.iter().map(|(id, _)| *id).collect();
+    state.activation.activate_many(&state.db, faces).await.map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("activation-changed", ());
+    let _ = app.emit("library-changed", ());
+    Ok(ids)
 }
 
+// DaFont — o site abre numa janela do Letra; só o download que o usuário clicar é importado.
 #[command]
-pub async fn download_and_activate_google_font(app: AppHandle, state: State<'_, AppState>, family: String, variant: String) -> Result<(), String> {
-    let key = google_fonts_key()?;
-    let response: serde_json::Value = reqwest::Client::new().get("https://www.googleapis.com/webfonts/v1/webfonts")
-        .query(&[("key", key), ("family", family.clone())]).send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    let item = response["items"].as_array().and_then(|items| items.iter().find(|item| item["family"].as_str() == Some(&family))).ok_or("Família Google Fonts não encontrada")?;
-    let files = item["files"].as_object().ok_or("Arquivos da família indisponíveis")?;
-    let selected = if files.contains_key(&variant) { variant } else { "regular".into() };
-    let url = files.get(&selected).and_then(|value| value.as_str()).ok_or("Variante indisponível")?;
-    let data = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("google");
-    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-    let safe = family.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
-    let path = data.join(format!("{}-{}.ttf", safe, selected));
-    let path_text = path.to_string_lossy().into_owned();
-    let official_url = format!("https://fonts.google.com/specimen/{}", family.replace(' ', "+"));
-    let license = item["license"].as_str().unwrap_or("SIL Open Font License 1.1 / Apache License 2.0 — consulte o texto oficial").to_string();
-    if path.exists() { state.db.audit_online_import("Google Fonts".into(), selected.clone(), path_text, "already_imported".into(), license, official_url).await.map_err(|e| e.to_string())?; let _ = app.emit("download-progress", serde_json::json!({"source":"Google Fonts","key":format!("{}:{}", family, selected),"stage":"complete","received":0,"total":0})); return Ok(()); }
-    let bytes = download_with_progress(&app, "Google Fonts", &format!("{}:{}", family, selected), url).await?;
-    let temp = path.with_extension("tmp"); std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?; std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
-    state.db.set_font_origin(path_text.clone(), "Google Fonts".into(), license.clone()).await.map_err(|e| e.to_string())?;
-    state.db.audit_online_import("Google Fonts".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
-    let folder = data.to_string_lossy().into_owned();
-    if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing().await.map_err(|e| e.to_string())
+pub async fn open_dafont_window(app: AppHandle, query: Option<String>) -> Result<(), String> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, webview::DownloadEvent};
+    let url = match query.filter(|q| !q.trim().is_empty()) {
+        Some(q) => format!("https://www.dafont.com/search.php?q={}", urlencoding_min(&q)),
+        None => "https://www.dafont.com/".into(),
+    };
+    let url: tauri::Url = url.parse().map_err(|e: url::ParseError| e.to_string())?;
+    if let Some(win) = app.get_webview_window("dafont") {
+        win.navigate(url).map_err(|e| e.to_string())?;
+        return win.set_focus().map_err(|e| e.to_string());
+    }
+    let pending: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> = Default::default();
+    let handle = app.clone();
+    WebviewWindowBuilder::new(&app, "dafont", WebviewUrl::External(url))
+        .title("DaFont — Letra").inner_size(1100.0, 800.0)
+        .on_download(move |_webview, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                // Só arquivos do próprio DaFont; o resto é recusado.
+                if !url.host_str().is_some_and(|h| h == "dafont.com" || h.ends_with(".dafont.com")) { return false; }
+                let dir = std::env::temp_dir().join("letra-dafont");
+                let _ = std::fs::create_dir_all(&dir);
+                let name = url.query_pairs().find(|(k, _)| k == "f").map(|(_, v)| v.into_owned()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                *destination = dir.join(format!("{}.zip", crate::online::safe_name(&name)));
+                pending.lock().unwrap().insert(url.to_string(), destination.clone());
+                true
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                let path = path.or_else(|| pending.lock().unwrap().remove(url.as_str()));
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let result = match (success, path) {
+                        (true, Some(zip)) => {
+                            let state = app.state::<AppState>();
+                            let r = crate::online::import_dafont_zip(&state.db, zip.clone()).await;
+                            let _ = std::fs::remove_file(&zip); // o .zip temporário é do Letra, não do usuário
+                            r.map_err(|e| format!("{e:#}"))
+                        }
+                        _ => Err("O download não terminou".to_string()),
+                    };
+                    let payload = match result {
+                        Ok((faces, license)) => serde_json::json!({"ok": true, "faces": faces, "license": license}),
+                        Err(e) => serde_json::json!({"ok": false, "error": e}),
+                    };
+                    let _ = app.emit("dafont-imported", payload);
+                    let _ = app.emit("activation-changed", ());
+                });
+                true
+            }
+            _ => true,
+        })
+        .build().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
+/// Importar um .zip já baixado (botão "Importar .zip").
 #[command]
-pub async fn download_and_activate_fontsource(app: AppHandle, state: State<'_, AppState>, package: String, variant: Option<String>) -> Result<(), String> {
-    let item: serde_json::Value = reqwest::get(format!("https://api.fontsource.org/v1/fonts/{package}")).await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    let variants = item["variants"].as_object().ok_or("Variantes Fontsource indisponíveis")?;
-    let mut url = None;
-    let preferred = variant.as_deref();
-    'weights: for (weight_name, weight) in variants { if preferred.is_some() && preferred != Some(weight_name.as_str()) { continue; } if let Some(styles) = weight.as_object() { for style in styles.values() { if let Some(subsets) = style.as_object() { for subset in subsets.values() { if let Some(value) = subset["url"]["ttf"].as_str() { url = Some(value.to_string()); break 'weights; } } } } } }
-    let data = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("fontsource"); std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-    let selected = variant.unwrap_or_else(|| "regular".into());
-    let path = data.join(format!("{}-{}.ttf", package, selected)); let path_text = path.to_string_lossy().into_owned();
-    let official_url = format!("https://fontsource.org/fonts/{package}");
-    let license = item["license"].as_str().unwrap_or("Consulte a licença oficial do pacote Fontsource").to_string();
-    if path.exists() { state.db.audit_online_import("Fontsource".into(), selected.clone(), path_text, "already_imported".into(), license, official_url).await.map_err(|e| e.to_string())?; let _ = app.emit("download-progress", serde_json::json!({"source":"Fontsource","key":format!("{}:{}", package, selected),"stage":"complete","received":0,"total":0})); return Ok(()); }
-    let url = url.ok_or("TTF não disponível no Fontsource")?;
-    let bytes = download_with_progress(&app, "Fontsource", &format!("{}:{}", package, selected), &url).await?;
-    let temp = path.with_extension("tmp"); std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?; std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
-    state.db.set_font_origin(path_text.clone(), "Fontsource".into(), license.clone()).await.map_err(|e| e.to_string())?;
-    state.db.audit_online_import("Fontsource".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
-    let folder = data.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing().await.map_err(|e| e.to_string())
+pub async fn import_dafont_zip(app: AppHandle, state: State<'_, AppState>, zip_path: String) -> Result<serde_json::Value, String> {
+    let (faces, license) = crate::online::import_dafont_zip(&state.db, PathBuf::from(zip_path)).await.map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("activation-changed", ());
+    Ok(serde_json::json!({"faces": faces, "license": license}))
 }
 
-// DaFont
-#[command]
-pub async fn intercept_dafont_download(state: State<'_, AppState>, zip_path: String) -> Result<crate::sidecar::DaFontImportResult, String> {
-    let output = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("dafont");
-    let imported = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.import_dafont_zip(std::path::PathBuf::from(zip_path.clone()), output.clone()).await.map_err(|e| e.to_string())?;
-    let license = imported.license.as_deref().unwrap_or("Verificar licença").to_string();
-    for path in &imported.imported { state.db.set_font_origin(path.clone(), "DaFont".into(), license.clone()).await.map_err(|e| e.to_string())?; }
-    state.db.audit_import("DaFont".into(), Some(zip_path), imported.imported.len() as i64, imported.ignored.len() as i64).await.map_err(|e| e.to_string())?;
-    let folder = output.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing().await.map_err(|e| e.to_string())?;
-    Ok(imported)
+fn urlencoding_min(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 // System

@@ -89,6 +89,7 @@ export const COMMANDS = {
   toggle_favorite: 'toggle_favorite',
 
   // Health
+  health_lists: 'health_lists',
   find_duplicates: 'find_duplicates',
   find_conflicts: 'find_conflicts',
   list_corrupt: 'list_corrupt',
@@ -122,13 +123,12 @@ export const COMMANDS = {
   generate_web_kit: 'generate_web_kit',
 
   // Online (Google Fonts, Fontsource)
-  search_google_fonts: 'search_google_fonts',
-  search_fontsource: 'search_fontsource',
-  download_and_activate_google_font: 'download_and_activate_google_font',
-  download_and_activate_fontsource: 'download_and_activate_fontsource',
+  online_catalog: 'online_catalog',
+  install_online_family: 'install_online_family',
 
   // DaFont
-  intercept_dafont_download: 'intercept_dafont_download',
+  open_dafont_window: 'open_dafont_window',
+  import_dafont_zip: 'import_dafont_zip',
 
   // System
   open_folder_dialog: 'open_folder_dialog',

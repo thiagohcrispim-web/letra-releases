@@ -1,253 +1,258 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { Check, ExternalLink, RefreshCw } from 'lucide-react'
+import { Button } from '@components'
 import { useStore } from '@lib/store'
-import { Search, Globe, Download, Cloud, ExternalLink, AlertTriangle, CheckCircle } from 'lucide-react'
-import { clsx } from 'clsx'
-import { Input, Chip, Button } from '@components'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
+import { loadRemoteFont } from './remoteFont'
+import '../pages.css'
+import '../preview/preview.css'
+import './online.css'
 
-const TABS = [
-  { id: 'google', label: 'Google Fonts', icon: Globe },
-  { id: 'fontsource', label: 'Fontsource', icon: Cloud },
-  { id: 'dafont', label: 'DaFont', icon: ExternalLink },
-] as const
+type Source = 'google' | 'fontsource'
+type Tab = 'all' | Source | 'dafont'
+interface CatalogItem { id: string; family: string; category: string; variants: string[]; previewUrl: string | null }
 
-export function Online() {
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]['id']>('google')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [message, setMessage] = useState<string | null>(null)
-  const { googleFontsResults, fontsourceResults, searchGoogleFonts, searchFontsource } = useStore()
+const LABEL: Record<Tab, string> = { all: 'Em todo lugar', google: 'Google Fonts', fontsource: 'Fontsource', dafont: 'DaFont' }
+const CATEGORY: Record<string, string> = { 'sans-serif': 'Sans', serif: 'Serif', display: 'Display', handwriting: 'Script', monospace: 'Mono' }
+const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 
-  const [error, setError] = useState<string | null>(null)
-  const handleSearch = async () => {
-    setMessage(null)
-    setError(null)
-    try { if (activeTab === 'google') await searchGoogleFonts(searchQuery); else if (activeTab === 'fontsource') await searchFontsource(searchQuery) }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+// Catálogos ficam na memória durante a sessão (o núcleo já guarda em disco por 7 dias).
+const catalogs: Partial<Record<Source, Promise<CatalogItem[]>>> = {}
+function getCatalog(source: Source, refresh = false) {
+  if (refresh || !catalogs[source]) {
+    catalogs[source] = invokeSafe<CatalogItem[]>(COMMANDS.online_catalog, { source, refresh })
+    catalogs[source]!.catch(() => { delete catalogs[source] })
   }
+  return catalogs[source]!
+}
 
-  const results = activeTab === 'google' ? googleFontsResults : fontsourceResults
+function useCatalog(source: Source) {
+  const [items, setItems] = useState<CatalogItem[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    let alive = true
+    setError(null)
+    getCatalog(source, version > 0).then((c) => alive && setItems(c)).catch((e) => alive && setError(String(e)))
+    return () => { alive = false }
+  }, [source, version])
+  return { items, error, refresh: () => { setItems(null); setVersion((v) => v + 1) } }
+}
+
+/** Fontes online: Google Fonts e Fontsource pela API oficial; DaFont só pelo navegador, com download do próprio usuário. */
+export function Online() {
+  const [params, setParams] = useSearchParams()
+  const [tab, setTab] = useState<Tab>((params.get('tab') as Tab) || 'google')
+  const [query, setQuery] = useState(params.get('q') ?? '')
+  useEffect(() => {
+    const q = params.get('q'); const t = params.get('tab') as Tab | null
+    if (q !== null) setQuery(q)
+    if (t) setTab(t)
+  }, [params])
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-bg-elevated/50">
-        <h1 className="text-lg font-semibold">Fontes Online</h1>
-        <div className="flex-1 max-w-md">
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            placeholder={`Buscar no ${TABS.find(t => t.id === activeTab)?.label}…`}
-            leftIcon={<Search size={18} />}
-          />
+    <div className="page">
+      <div className="page__head">
+        <h1>Fontes online</h1>
+        <input className="on-search" value={query} placeholder="Buscar família… (Ctrl+Shift+F busca em todo lugar)" aria-label="Buscar fontes online"
+          onChange={(e) => { setQuery(e.target.value); setParams({ tab, q: e.target.value }, { replace: true }) }} autoFocus />
+        <div className="pv-tabs" role="tablist" style={{ marginLeft: 'auto' }}>
+          {(Object.keys(LABEL) as Tab[]).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => { setTab(t); setParams({ tab: t, q: query }, { replace: true }) }}>{LABEL[t]}</button>
+          ))}
         </div>
-        <Button variant="primary" onClick={handleSearch} disabled={!searchQuery.trim()}>
-          Buscar
-        </Button>
       </div>
-      {message && <p role="status" className="px-4 py-2 text-sm text-success bg-success-muted">{message}</p>}
-      {error && <p role="alert" className="px-4 py-2 text-sm text-danger bg-danger-muted">{error}</p>}
+      {tab === 'all' ? <Everywhere query={query} onTab={setTab} />
+        : tab === 'dafont' ? <DaFont query={query} />
+        : <CatalogList key={tab} source={tab} query={query} />}
+    </div>
+  )
+}
 
-      <div className="flex border-b border-border px-4 bg-bg-elevated/50" role="tablist">
-        {TABS.map((tab) => {
-          const Icon = tab.icon
-          const isActive = activeTab === tab.id
+/** Famílias já na biblioteca, por nome normalizado. */
+function useLibraryNames() {
+  const families = useStore((s) => s.families)
+  return useMemo(() => new Set(families.map((f) => norm(f.family))), [families])
+}
+
+function filterCatalog(items: CatalogItem[], query: string) {
+  const q = norm(query)
+  return q ? items.filter((it) => norm(it.family).includes(q)) : items
+}
+
+function CatalogList({ source, query }: { source: Source; query: string }) {
+  const { items, error, refresh } = useCatalog(source)
+  const owned = useLibraryNames()
+  const list = useMemo(() => filterCatalog(items ?? [], query), [items, query])
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const virtual = useVirtualizer({ count: list.length, getScrollElement: () => scrollRef.current, estimateSize: () => 76, overscan: 8 })
+
+  if (error) return <div className="page__body"><p className="muted" role="alert">{error}</p></div>
+  if (!items) return <div className="page__body"><p className="muted">Carregando catálogo…</p></div>
+  return (
+    <div className="page__body" ref={scrollRef} style={{ padding: 0 }}>
+      <div className="row row--between on-bar">
+        <span className="muted">{list.length.toLocaleString('pt-BR')} famílias · todas com licença aberta (uso comercial liberado)</span>
+        <Button variant="ghost" size="sm" onClick={refresh} title="Baixar o catálogo de novo"><RefreshCw size={14} /> Atualizar catálogo</Button>
+      </div>
+      <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
+        {virtual.getVirtualItems().map((row) => {
+          const it = list[row.index]
           return (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
-              className={clsx(
-                'flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-fast',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                isActive ? 'text-accent border-accent' : 'text-muted hover:text-fg hover:border-border-strong'
-              )}
-            >
-              <Icon size={18} />
-              {tab.label}
-            </button>
+            <div key={it.id} style={{ position: 'absolute', top: row.start, left: 0, right: 0, height: row.size }}>
+              <CatalogRow source={source} item={it} owned={owned.has(norm(it.family))} />
+            </div>
           )
         })}
       </div>
-
-      {activeTab === 'dafont' && (
-        <DaFontTab />
-      )}
-
-      {activeTab !== 'dafont' && (
-        <div className="flex-1 overflow-y-auto p-6">
-          {results.length === 0 && !searchQuery ? (
-            <EmptyState source={activeTab} />
-          ) : results.length === 0 && searchQuery ? (
-            <NoResults query={searchQuery} />
-          ) : (
-            <><ResultsList results={results} source={activeTab} /><ImportHistory source={activeTab === 'google' ? 'Google Fonts' : 'Fontsource'} /></>
-          )}
-        </div>
-      )}
     </div>
   )
 }
 
-function DaFontTab() {
-  const [message, setMessage] = useState<string | null>(null)
-  const [details, setDetails] = useState<{imported:string[],ignored:{file:string,reason:string}[],failed:{file:string,reason:string}[],license?:string} | null>(null)
-  const [history, setHistory] = useState<any[]>([])
-  useEffect(() => { invokeSafe<any[]>(COMMANDS.list_import_history, { source: 'DaFont' }).then(setHistory).catch(console.error) }, [])
+function CatalogRow({ source, item, owned }: { source: Source; item: CatalogItem; owned: boolean }) {
+  const previewText = useStore((s) => s.previewText)
+  const [family, setFamily] = useState<string | null>(null)
+  const [state, setState] = useState<{ busy: boolean; progress?: string; error?: string; done?: boolean }>({ busy: false })
+
+  useEffect(() => {
+    let alive = true
+    if (item.previewUrl) loadRemoteFont(item.previewUrl).then((n) => alive && setFamily(n))
+    return () => { alive = false }
+  }, [item.previewUrl])
+
+  const install = async () => {
+    setState({ busy: true, progress: 'Baixando…' })
+    const key = `${source}:${item.id}`
+    const stop = await createEventListener<{ key: string; done: number; total: number }>('download-progress', (e) => {
+      if (e.payload.key === key) setState({ busy: true, progress: `Baixando ${e.payload.done} de ${e.payload.total}…` })
+    })
+    try {
+      await invokeSafe<number[]>(COMMANDS.install_online_family, { source, id: item.id })
+      setState({ busy: false, done: true })
+      useStore.getState().checkAdobe()
+    } catch (err) {
+      setState({ busy: false, error: String(err) })
+    } finally { stop() }
+  }
+
   return (
-    <div className="flex-1 flex flex-col">
-      <div className="p-4 border-b border-border bg-bg-elevated/50">
-        <div className="flex items-center gap-3 text-sm text-muted">
-          <AlertTriangle size={18} className="text-warning" />
-          <div>
-            <p className="font-medium">DaFont — Navegador Integrado</p>
-            <p className="text-xs">O DaFont não tem API oficial. Esta aba abre o site para você buscar e baixar normalmente.</p>
-          </div>
+    <div className="on-row">
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="on-row__meta">
+          <strong>{item.family}</strong>
+          <span>{CATEGORY[item.category] ?? item.category} · {item.variants.length} {item.variants.length === 1 ? 'estilo' : 'estilos'}</span>
+          <span className="lic lic--free">Livre comercial</span>
+          {owned && <span className="lic">Na biblioteca</span>}
         </div>
+        <div className="on-row__preview" style={{ fontFamily: family ? `"${family}"` : undefined, opacity: family ? 1 : 0.15 }}>{previewText || item.family}</div>
+        {state.error && <div className="muted" role="alert" style={{ color: 'var(--color-danger)' }}>{state.error}</div>}
       </div>
-      <div className="flex-1 p-4">
-        <div className="max-w-3xl mx-auto text-center py-12">
-          <ExternalLink size={48} className="text-muted mb-4" />
-          <h3 className="text-lg font-medium mb-2">Abrir DaFont no navegador interno</h3>
-          <p className="text-sm text-muted mb-6">
-            O Letra interceptará seus downloads, extrairá as fontes e as indexará automaticamente
-            com selos de licença (🟢 Livre comercial · 🟡 Uso pessoal · ⚪ Verificar).
-          </p>
-          <p className="text-xs text-muted mb-4">Política de ZIP: arquivos com o mesmo hash são ignorados; se o nome já existir com conteúdo diferente, o Letra cria uma cópia com sufixo “-2”, “-3” etc. Pastas internas do ZIP são desconsideradas para evitar caminhos inseguros.</p>
-          <Button variant="primary" size="lg" onClick={() => invokeSafe(COMMANDS.open_external, { url: 'https://www.dafont.com/' }).catch(console.error)}>
-            <ExternalLink size={18} className="mr-2" />
-            Abrir DaFont
-          </Button>
-          <Button variant="outline" size="lg" className="ml-3" onClick={async () => { const zip = await invokeSafe<string | null>(COMMANDS.open_file_dialog, { filters: [['ZIP', ['zip']]] }); if (zip) { const result = await invokeSafe<{imported:string[],ignored:{file:string,reason:string}[],failed:{file:string,reason:string}[],license?:string}>(COMMANDS.intercept_dafont_download, { zipPath: zip }); setDetails(result); setMessage(`${result.imported.length} importada(s), ${result.ignored.length} ignorada(s), ${result.failed.length} falha(s).`); setHistory(await invokeSafe<any[]>(COMMANDS.list_import_history, { source: 'DaFont' })) } }}>
-            Importar ZIP baixado
-          </Button>
-          {message && <p role="status" className="mt-4 text-sm text-success">{message}</p>}
-          {details && <div className="mt-4 text-left text-xs space-y-2"><details><summary><strong>Texto da licença</strong></summary><pre className="whitespace-pre-wrap max-h-48 overflow-auto">{details.license || 'Não encontrada — verifique manualmente.'}</pre></details><p><strong>Importadas:</strong> {details.imported.join(', ') || 'nenhuma'}</p>{details.ignored.length > 0 && <p><strong>Ignoradas:</strong> {details.ignored.map((item) => `${item.file}: ${item.reason}`).join('; ')}</p>}{details.failed.length > 0 && <p className="text-danger"><strong>Falhas (as demais foram importadas):</strong> {details.failed.map((item) => `${item.file}: ${item.reason}`).join('; ')}</p>}</div>}
-          {history.length > 0 && <div className="mt-4 text-left text-xs"><strong>Histórico DaFont</strong>{history.map((item, index) => <p key={index}>{item.createdAt}: {item.imported} importada(s), {item.ignored} ignorada(s) — {item.archivePath || 'ZIP local'}</p>)}</div>}
-        </div>
-      </div>
+      {state.done ? <span className="muted"><Check size={14} /> Ativada</span>
+        : <Button variant={owned ? 'outline' : 'primary'} size="sm" disabled={state.busy} onClick={() => install().catch(console.error)}
+            title="Baixa todos os estilos para a pasta do Letra e ativa">
+            {state.busy ? state.progress : owned ? 'Baixar de novo e ativar' : 'Ativar'}
+          </Button>}
     </div>
   )
 }
 
-function EmptyState({ source }: { source: string }) {
-  const messages = {
-    google: 'Digite um termo para buscar no catálogo do Google Fonts (900+ famílias, todas OFL/Apache)',
-    fontsource: 'Busque no Fontsource — pacotes NPM prontos para uso web, mesmo catálogo do Google',
+/** Busca unificada: Biblioteca · Google · Fontsource, e atalho para o DaFont. */
+function Everywhere({ query, onTab }: { query: string; onTab: (t: Tab) => void }) {
+  const families = useStore((s) => s.families)
+  const owned = useLibraryNames()
+  const navigate = useNavigate()
+  const google = useCatalog('google')
+  const fontsource = useCatalog('fontsource')
+  const q = norm(query)
+  if (!q) return <div className="page__body"><p className="muted">Digite um nome para buscar na biblioteca, no Google Fonts e no Fontsource ao mesmo tempo.</p></div>
+  const local = families.filter((f) => norm(f.family).includes(q))
+  const section = (source: Source, cat: ReturnType<typeof useCatalog>) => {
+    const hits = filterCatalog(cat.items ?? [], query)
+    return (
+      <section className="card">
+        <div className="row row--between"><h2>{LABEL[source]} ({hits.length})</h2>{hits.length > 8 && <Button variant="ghost" size="sm" onClick={() => onTab(source)}>Ver todos</Button>}</div>
+        {cat.error && <p className="muted">{cat.error}</p>}
+        {!cat.items && !cat.error && <p className="muted">Carregando…</p>}
+        {hits.slice(0, 8).map((it) => <CatalogRow key={it.id} source={source} item={it} owned={owned.has(norm(it.family))} />)}
+      </section>
+    )
   }
   return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center text-muted">
-      <Globe size={48} className="mb-4 opacity-30" />
-      <h3 className="text-lg font-medium mb-1">{source === 'google' ? 'Google Fonts' : 'Fontsource'}</h3>
-      <p className="text-sm max-w-md">{messages[source as keyof typeof messages]}</p>
+    <div className="page__body">
+      <div className="page__inner">
+        <section className="card">
+          <h2>Biblioteca ({local.length})</h2>
+          {local.slice(0, 8).map((f) => (
+            <div key={f.family} className="coll-row" role="button" tabIndex={0} style={{ cursor: 'pointer' }}
+              onClick={() => { useStore.getState().setPanelFamily(f.family); navigate('/') }}>
+              <span style={{ flex: 1 }}>{f.family}</span><span className="muted">{f.faceCount} estilos</span>
+            </div>
+          ))}
+        </section>
+        {section('google', google)}
+        {section('fontsource', fontsource)}
+        <section className="card">
+          <h2>DaFont</h2>
+          <p className="muted">O DaFont não tem API. A busca abre no navegador do Letra e você baixa o que quiser.</p>
+          <div><Button variant="outline" size="sm" onClick={() => invokeSafe(COMMANDS.open_dafont_window, { query }).catch(console.error)}>
+            <ExternalLink size={14} /> Procurar “{query}” no DaFont</Button></div>
+        </section>
+      </div>
     </div>
   )
 }
 
-function NoResults({ query }: { query: string }) {
-  return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center text-muted">
-      <Search size={48} className="mb-4 opacity-30" />
-      <h3 className="text-lg font-medium mb-1">Nenhum resultado</h3>
-      <p className="text-sm">Nenhuma fonte encontrada para "<strong>{query}</strong>"</p>
-    </div>
-  )
-}
+interface DaFontResult { ok: boolean; faces?: number; license?: string; error?: string }
 
-function ResultsList({ results, source }: { results: any[]; source: string }) {
-  const { activeFaceIds } = useStore()
-
-  return (
-    <div className="max-w-4xl mx-auto space-y-3">
-      {results.map((font) => (
-        <ResultCard key={font.id} font={font} source={source} isActive={activeFaceIds.has(font.id)} />
-      ))}
-    </div>
-  )
-}
-
-function ResultCard({ font, source, isActive }: { font: any; source: string; isActive: boolean }) {
-  const [done, setDone] = useState(false)
-  const [indexed, setIndexed] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [progress, setProgress] = useState<{stage:string,received:number,total?:number | null} | null>(null)
-  const isGoogle = source === 'google'
-  const variants = isGoogle ? (font.variants || ['regular']) : (font.weights || [400]).map((weight: number) => String(weight))
-  const [variant, setVariant] = useState(variants[0])
-  const license = isGoogle ? 'OFL/Apache' : 'Verificar no pacote'
+function DaFont({ query }: { query: string }) {
+  const [log, setLog] = useState<DaFontResult[]>([])
   useEffect(() => {
     let stop: (() => void) | undefined
-    const key = `${isGoogle ? font.family : font.id}:${variant}`
-    createEventListener<{source:string,key:string,stage:string,received:number,total?:number}>('download-progress', ({ payload }) => {
-      if (payload.key === key) {
-        if (payload.stage === 'complete') { setIndexed(true); setProgress(null) }
-        else setProgress(payload)
-      }
-    }).then((unlisten) => { stop = unlisten }).catch(console.error)
+    createEventListener<DaFontResult>('dafont-imported', (e) => setLog((l) => [e.payload, ...l].slice(0, 10))).then((u) => { stop = u })
     return () => stop?.()
-  }, [font.family, font.id, isGoogle, variant])
-  useEffect(() => {
-    let stop: (() => void) | undefined
-    createEventListener<{running:boolean}>('indexing-progress', ({ payload }) => { if (!payload.running && done) { setIndexed(true); setProgress(null) } }).then((unlisten) => { stop = unlisten }).catch(console.error)
-    return () => stop?.()
-  }, [done])
-  const officialUrl = isGoogle ? `https://fonts.google.com/specimen/${String(font.family).replace(/ /g, '+')}` : `https://fontsource.org/fonts/${font.id}`
-
+  }, [])
+  const importZip = async () => {
+    const path = await invokeSafe<string | null>(COMMANDS.open_file_dialog, { filters: [['ZIP', ['zip']]] })
+    if (!path) return
+    try {
+      const r = await invokeSafe<{ faces: number; license: string }>(COMMANDS.import_dafont_zip, { zipPath: path })
+      setLog((l) => [{ ok: true, ...r }, ...l])
+    } catch (err) { setLog((l) => [{ ok: false, error: String(err) }, ...l]) }
+  }
   return (
-    <div className="flex items-center gap-4 p-3 bg-bg-elevated border border-border rounded-lg hover:border-border-strong transition-fast">
-      <div className="w-12 h-12 flex items-center justify-center bg-bg rounded-lg border border-border font-medium text-fg">
-        {font.family?.charAt(0) || '?'}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="font-medium truncate">{font.family}</p>
-        <p className="text-sm text-muted truncate">
-          {font.subsets?.join(', ') || font.category || 'Família de fontes'}
-        </p>
-        <div className="flex items-center gap-2 mt-1">
-          <Chip variant="outline" size="sm" label={license} />
-          <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.open_external, { url: officialUrl }).catch(console.error)}>Página oficial</Button>
-          {font.variable && <Chip variant="accent" size="sm" label="Variável" />}
-        </div>
-        <select value={variant} onChange={(event) => setVariant(event.target.value)} className="mt-2 text-xs bg-bg border border-border rounded px-2 py-1" aria-label="Variante">
-          {variants.map((value: string) => <option key={value} value={value}>{value}</option>)}
-        </select>
-      </div>
-      <Button
-        variant={isActive ? 'secondary' : 'primary'}
-        size="sm"
-        onClick={async () => { try { setError(null); setIndexed(false); setProgress({ stage: 'preparing', received: 0 }); if (isGoogle) await invokeSafe(COMMANDS.download_and_activate_google_font, { family: font.family, variant }); else await invokeSafe(COMMANDS.download_and_activate_fontsource, { package: font.id, variant }); setDone(true); window.dispatchEvent(new Event('online-imported')) } catch (err) { setError(err instanceof Error ? err.message : String(err)); setProgress(null) } }}
-        disabled={isActive || done}
-      >
-        {isActive ? (
-          <>
-            <CheckCircle size={16} /> Ativa
-          </>
-        ) : (
-          <>
-            <Download size={16} /> {indexed ? 'Importada' : done ? 'Indexando…' : 'Baixar e indexar'}
-          </>
+    <div className="page__body">
+      <div className="page__inner">
+        <section className="card">
+          <h2>DaFont</h2>
+          <p className="muted">O site abre numa janela do Letra. Procure e clique em <strong>Download</strong> normalmente: o Letra pega o .zip,
+            extrai em <code>Baixadas\DaFont</code>, indexa e marca a licença pelo readme. Nada é baixado sem o seu clique.</p>
+          <p className="muted">A maioria das fontes do DaFont é grátis <strong>só para uso pessoal</strong>. Confira o selo antes de usar num trabalho de cliente.</p>
+          <div className="row">
+            <Button variant="primary" size="sm" onClick={() => invokeSafe(COMMANDS.open_dafont_window, { query }).catch(console.error)}>
+              <ExternalLink size={14} /> {query ? `Procurar “${query}” no DaFont` : 'Abrir DaFont'}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => importZip().catch(console.error)}>Importar .zip já baixado</Button>
+          </div>
+        </section>
+        {log.length > 0 && (
+          <section className="card">
+            <h2>Importadas agora</h2>
+            {log.map((r, i) => (
+              <div key={i} className="coll-row">
+                {r.ok ? <><span style={{ flex: 1 }}>{r.faces} {r.faces === 1 ? 'estilo' : 'estilos'} na biblioteca</span><LicenseBadge hint={r.license} /></>
+                  : <span style={{ color: 'var(--color-danger)' }}>{r.error}</span>}
+              </div>
+            ))}
+          </section>
         )}
-      </Button>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      {progress && <div className="text-xs text-muted min-w-28">{progress.stage === 'indexing' ? 'Indexando…' : progress.total ? `${Math.round(progress.received / progress.total * 100)}%` : 'Baixando…'}</div>}
-      <details className="text-xs text-muted"><summary>Licença</summary><p className="max-w-md whitespace-pre-wrap">{font.license || (isGoogle ? 'SIL Open Font License 1.1 ou Apache License 2.0. Consulte o texto completo na página oficial da família.' : 'Consulte o texto completo da licença na página oficial do pacote Fontsource.')}</p></details>
+      </div>
     </div>
   )
 }
 
-function ImportHistory({ source }: { source: string }) {
-  const [items, setItems] = useState<any[]>([])
-  useEffect(() => {
-    const refresh = () => invokeSafe<any[]>(COMMANDS.list_import_history, { source }).then(setItems).catch(console.error)
-    refresh(); window.addEventListener('online-imported', refresh)
-    return () => window.removeEventListener('online-imported', refresh)
-  }, [source])
-  if (items.length === 0) return null
-  return <section className="max-w-4xl mx-auto mt-6 text-xs border border-border rounded-lg p-3"><h3 className="font-medium mb-2">Histórico de importações</h3>{items.map((item, index) => <ImportHistoryRow key={index} item={item} />)}</section>
-}
-
-function ImportHistoryRow({ item }: { item: any }) {
-  const [license, setLicense] = useState<string | null>(null)
-  useEffect(() => { if (item.filePath) invokeSafe<string | null>(COMMANDS.get_imported_font_license, { path: item.filePath }).then(setLicense).catch(console.error) }, [item.filePath])
-  return <div className="py-1 border-t border-border/50"><span>{item.createdAt} · {item.variant || 'arquivo'} · {item.result === 'already_imported' ? 'já importada' : 'importada'} · {item.filePath || item.archivePath || '—'}</span>{item.officialUrl && <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.open_external, { url: item.officialUrl }).catch(console.error)}>Origem oficial</Button>}<details><summary>Texto da licença</summary><pre className="whitespace-pre-wrap max-h-48 overflow-auto">{license || item.license || 'Aguardando indexação dos metadados da fonte.'}</pre></details></div>
+export function LicenseBadge({ hint }: { hint?: string | null }) {
+  const cls = hint === 'Livre comercial' ? 'lic lic--free' : hint === 'Uso pessoal' ? 'lic lic--personal' : 'lic lic--check'
+  return <span className={cls}>{hint || 'Verificar licença'}</span>
 }

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useStore, type FontFace } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { PreviewText } from './PreviewText'
-import { representativeFace } from './filtering'
+import { representativeFace, licenseCategory } from './filtering'
 import { TagEditor } from './TagEditor'
 import '../pages.css'
 import './library.css'
@@ -81,7 +81,8 @@ export function FamilyPanel() {
               ['Designer', rep.designer || '—'],
               ['Foundry', rep.foundry || '—'],
               ['Versão', rep.version || '—'],
-              ['Licença', rep.licenseHint || rep.license || '—'],
+              ['Licença', ({ free: 'Livre comercial', personal: 'Uso pessoal', check: 'Verificar licença' } as const)[licenseCategory(rep)]],
+              ['Texto da licença', rep.license || '—'],
               ['Formatos', family.formats.join(', ')],
               ['Variável', family.hasVariable ? 'Sim' : 'Não'],
               ['Acentos PT-BR', rep.scripts.includes('pt-BR') ? 'Sim' : 'Não'],

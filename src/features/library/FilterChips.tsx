@@ -62,6 +62,7 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
       {chip('Variável', filters.variableOnly, () => setFilters({ variableOnly: !filters.variableOnly }))}
       {chip('★ Favoritas', filters.favoritesOnly, () => setFilters({ favoritesOnly: !filters.favoritesOnly }))}
       {chip('● Ativas', filters.activeOnly, () => setFilters({ activeOnly: !filters.activeOnly }))}
+      {chip('Livre comercial', filters.commercialOnly, () => setFilters({ commercialOnly: !filters.commercialOnly }), 'Só fontes com licença que permite uso comercial')}
       {chip('Acentos PT-BR', filters.ptBrOnly, () => setFilters({ ptBrOnly: !filters.ptBrOnly }), 'Só fontes com ÁÃÇÉÊÕ…')}
       {chip(checking ? 'Verificando…' : 'Suporta meu texto', supportsTextIds !== null, () => { if (!checking) toggleSupports().catch(console.error) },
         'Só fontes que têm todos os caracteres do texto de prévia')}
