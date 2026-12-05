@@ -114,8 +114,16 @@ export const COMMANDS = {
   get_glyph_project: 'get_glyph_project',
   update_glyph_edit: 'update_glyph_edit',
   generate_edited_font: 'generate_edited_font',
-  export_glyphs_svg: 'export_glyphs_svg',
-  import_glyphs_svg: 'import_glyphs_svg',
+  list_glyph_projects: 'list_glyph_projects',
+  delete_glyph_project: 'delete_glyph_project',
+  get_glyph_edits: 'get_glyph_edits',
+  delete_glyph_edit: 'delete_glyph_edit',
+  studio_glyphs: 'studio_glyphs',
+  activate_generated_font: 'activate_generated_font',
+  read_svg_dir: 'read_svg_dir',
+  write_svg_files: 'write_svg_files',
+  clipboard_formats: 'clipboard_formats',
+  clipboard_svg: 'clipboard_svg',
 
   // Converter / Sidecar
   convert_fonts: 'convert_fonts',

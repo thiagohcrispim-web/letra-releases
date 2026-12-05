@@ -39,15 +39,14 @@ pub struct FileResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DaFontImportResult { pub imported: Vec<String>, pub ignored: Vec<serde_json::Value>, pub failed: Vec<serde_json::Value>, pub license: Option<String> }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlyphProjectBuild {
     pub project_id: i64,
     pub source_font_path: PathBuf,
     pub glyph_edits: Vec<GlyphEdit>,
     pub new_family_name: String,
     pub output_path: PathBuf,
+    /// Índice da face dentro de .ttc/.otc.
+    pub index: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,12 +138,6 @@ impl SidecarManager {
         Ok(result)
     }
 
-    pub async fn import_dafont_zip(&self, zip_path: PathBuf, output_dir: PathBuf) -> Result<DaFontImportResult> {
-        let output = self.execute("import-dafont", serde_json::json!({"zip_path": zip_path, "output_dir": output_dir}).to_string()).await?;
-        if !output.status.success() { anyhow::bail!("Importação DaFont falhou: {}", String::from_utf8_lossy(&output.stderr)); }
-        Ok(serde_json::from_slice(&output.stdout)?)
-    }
-
     pub async fn build_edited_font(&self, build: GlyphProjectBuild) -> Result<PathBuf> {
         info!("Gerando fonte editada project_id={}", build.project_id);
 
@@ -168,61 +161,11 @@ impl SidecarManager {
         Ok(PathBuf::from(output_path))
     }
 
-    pub async fn export_svg_font(
-        &self,
-        project_id: i64,
-        source_font: PathBuf,
-        glyphs: Vec<GlyphEdit>,
-        output_dir: PathBuf,
-    ) -> Result<()> {
-        info!("Exportando SVG font project_id={}", project_id);
-
-        let input = serde_json::json!({
-            "project_id": project_id,
-            "source_font": source_font,
-            "glyphs": glyphs,
-            "output_dir": output_dir,
-        });
-
-        let output = self
-            .execute("export-svg", serde_json::to_string(&input)?)
-            .await?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Export SVG falhou: {}", stderr);
-        }
-
-        Ok(())
-    }
-
-    pub async fn import_svg_font(
-        &self,
-        project_id: i64,
-        input_dir: PathBuf,
-        source_font: PathBuf,
-    ) -> Result<Vec<GlyphEdit>> {
-        info!("Importando SVG font project_id={}", project_id);
-
-        let input = serde_json::json!({
-            "project_id": project_id,
-            "input_dir": input_dir,
-            "source_font": source_font,
-        });
-
-        let output = self
-            .execute("import-svg", serde_json::to_string(&input)?)
-            .await?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Import SVG falhou: {}", stderr);
-        }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let result: Vec<GlyphEdit> = serde_json::from_str(&stdout)?;
-
-        Ok(result)
+    /// Contornos e métricas de todos os glifos (Studio).
+    pub async fn dump_glyphs(&self, source_font: PathBuf, index: i64) -> Result<serde_json::Value> {
+        let output = self.execute("glyphs", serde_json::json!({"source_font": source_font, "index": index}).to_string()).await?;
+        if !output.status.success() { anyhow::bail!("Leitura dos glifos falhou: {}", String::from_utf8_lossy(&output.stderr)); }
+        Ok(serde_json::from_slice(&output.stdout)?)
     }
 
     pub async fn generate_web_kit(

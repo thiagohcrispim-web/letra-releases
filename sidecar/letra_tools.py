@@ -246,81 +246,149 @@ def generate_web_kit(results: List[Dict], output_dir: Path):
 # BUILD FONT (Studio)
 # ============================================================
 
-def build_font(args):
-    """Gera .otf a partir de glifos editados."""
-    input_data = json.loads(args.input)
-    project_id = input_data["project_id"]
-    source_font_path = Path(input_data["source_font_path"])
-    glyph_edits = input_data["glyph_edits"]
-    new_family_name = input_data["new_family_name"]
-    output_path = Path(input_data["output_path"])
+def open_face(path, index=0) -> TTFont:
+    """Abre a face `index` (coleções .ttc têm várias)."""
+    path = str(path)
+    if path.lower().endswith((".ttc", ".otc")):
+        return TTFont(path, fontNumber=int(index or 0))
+    return TTFont(path)
 
-    try:
-        font = TTFont(source_font_path)
+
+def font_metrics(font: TTFont) -> Dict[str, Any]:
+    os2 = font["OS/2"] if "OS/2" in font else None
+    hhea = font["hhea"]
+    upm = font["head"].unitsPerEm
+    license_text = ""
+    if "name" in font:
+        rec = font["name"].getDebugName(13)
+        license_text = rec or ""
+    return {
+        "unitsPerEm": upm,
+        "ascender": getattr(os2, "sTypoAscender", None) or hhea.ascent,
+        "descender": getattr(os2, "sTypoDescender", None) or hhea.descent,
+        "xHeight": getattr(os2, "sxHeight", 0) or round(upm * 0.5),
+        "capHeight": getattr(os2, "sCapHeight", 0) or round(upm * 0.7),
+        "fsType": getattr(os2, "fsType", 0) if os2 else 0,
+        "isVariable": "fvar" in font,
+        "isCff": "CFF " in font or "CFF2" in font,
+        "license": license_text,
+    }
+
+
+def dump_glyphs(args):
+    """Contornos de todos os glifos em unidades da fonte (y para cima), para o Studio."""
+    data = json.loads(args.input)
+    with open_face(data["source_font"], data.get("index", 0)) as font:
         glyph_set = font.getGlyphSet()
-        
-        # Aplicar edições
-        for edit in glyph_edits:
-            glyph_id = edit["glyph_id"]
-            path_data = edit["path_data"]
-            advance = edit["advance_width"]
-            lsb = edit["lsb"]
-            
-            # Encontrar nome do glifo
-            glyph_name = find_glyph_name(font, glyph_id)
-            if not glyph_name:
-                continue
-            
-            # Atualizar contorno
-            update_glyph_outline(font, glyph_name, path_data)
-            
-            # Atualizar métricas
-            if "hmtx" in font:
-                font["hmtx"].metrics[glyph_name] = (advance, lsb)
+        reverse = {}
+        for code, name in sorted(font.getBestCmap().items()):
+            reverse.setdefault(name, code)
+        hmtx = font["hmtx"].metrics
+        glyphs = []
+        for name in font.getGlyphOrder():
+            pen = SVGPathPen(glyph_set)
+            try:
+                glyph_set[name].draw(pen)
+                path = pen.getCommands()
+            except Exception:
+                path = ""
+            advance, lsb = hmtx.get(name, (0, 0))
+            glyphs.append({"name": name, "unicode": reverse.get(name), "advance": advance, "lsb": lsb, "path": path})
+        out = font_metrics(font)
+        out["glyphs"] = glyphs
+    print(json.dumps(out))
 
-        # Atualizar nome da família
-        update_font_names(font, new_family_name)
 
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        save_font_atomic(font, output_path)
-        
-        print(json.dumps({"output_path": str(output_path)}))
-        
-    except Exception as e:
-        error(f"Falha ao gerar fonte: {e}")
+def build_font(args):
+    """Gera uma fonte NOVA com os glifos editados. O arquivo original nunca é tocado."""
+    data = json.loads(args.input)
+    source = Path(data["source_font_path"])
+    font = open_face(source, data.get("index", 0))
+    if "fvar" in font:
+        raise ValueError("Fontes variáveis ficam somente leitura no Studio nesta versão")
+    is_cff = "CFF " in font
+    if not is_cff and "glyf" not in font:
+        raise ValueError("Formato de contorno não suportado (só TrueType e CFF)")
 
-def find_glyph_name(font: TTFont, glyph_id: str) -> Optional[str]:
-    """Encontra nome do glifo por ID ou unicode."""
+    order = set(font.getGlyphOrder())
     cmap = font.getBestCmap()
-    if glyph_id.startswith("gid"):
-        gid = int(glyph_id[3:])
-        return font.getGlyphOrder()[gid] if gid < len(font.getGlyphOrder()) else None
-    else:
-        # Tentar por unicode
-        try:
-            unicode_val = int(glyph_id)
-            return cmap.get(unicode_val)
-        except ValueError:
-            return glyph_id if glyph_id in font.getGlyphOrder() else None
+    for edit in data["glyph_edits"]:
+        name = edit["glyph_id"] if edit["glyph_id"] in order else cmap.get(int(edit.get("unicode") or -1))
+        if not name:
+            continue
+        advance = int(round(edit["advance_width"]))
+        if is_cff:
+            set_cff_outline(font, name, edit["path_data"], advance)
+            lsb = cff_xmin(font, name)
+        else:
+            lsb = set_glyf_outline(font, name, edit["path_data"])
+        font["hmtx"].metrics[name] = (advance, lsb)
 
-def update_glyph_outline(font: TTFont, glyph_name: str, path_data: str):
-    """Atualiza contorno do glifo a partir de SVG path data."""
-    if "glyf" not in font:
-        raise NotImplementedError("Edição de contornos SVG é suportada somente em fontes TrueType (glyf)")
+    update_font_names(font, data["new_family_name"])
+    if "hhea" in font:
+        font["hhea"].advanceWidthMax = max(a for a, _ in font["hmtx"].metrics.values())
+
+    ext = ".otf" if is_cff else ".ttf"
+    output_path = Path(data["output_path"]).with_suffix(ext)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    save_font_atomic(font, output_path)
+    print(json.dumps({"output_path": str(output_path)}))
+
+
+def set_glyf_outline(font: TTFont, name: str, path_data: str) -> int:
     from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.pens.cu2quPen import Cu2QuPen
     from fontTools.svgLib.path import parse_path
     pen = TTGlyphPen(font.getGlyphSet())
+    # Curvas cúbicas (Illustrator) viram quadráticas para o TrueType.
+    parse_path(path_data, Cu2QuPen(pen, max_err=1.0))
+    glyph = pen.glyph()
+    glyph.recalcBounds(font["glyf"])
+    font["glyf"][name] = glyph
+    return int(getattr(glyph, "xMin", 0) or 0)
+
+
+def set_cff_outline(font: TTFont, name: str, path_data: str, advance: int):
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.svgLib.path import parse_path
+    cff = font["CFF "].cff
+    top = cff.topDictIndex[0]
+    pen = T2CharStringPen(advance, font.getGlyphSet())
     parse_path(path_data, pen)
-    font["glyf"][glyph_name] = pen.glyph()
-    # Recalcular limites garante que a fonte gerada não reutilize bounds do original.
-    font["glyf"][glyph_name].recalcBounds(font["glyf"])
+    if getattr(top, "FDArray", None):  # CFF com CID: cada glifo aponta para um FD
+        _, fd = top.CharStrings.getItemAndSelector(name)
+        private = top.FDArray[fd or 0].Private
+    else:
+        private = top.Private
+    cs = pen.getCharString(private=private, globalSubrs=cff.GlobalSubrs)
+    top.CharStrings[name] = cs
+
+
+def cff_xmin(font: TTFont, name: str) -> int:
+    from fontTools.pens.boundsPen import BoundsPen
+    pen = BoundsPen(font.getGlyphSet())
+    font.getGlyphSet()[name].draw(pen)
+    return int(pen.bounds[0]) if pen.bounds else 0
+
 
 def update_font_names(font: TTFont, new_family: str):
-    """Atualiza tabelas name para nova família."""
+    """Nova família ("Fonte X Letra"): nome, nome completo, PostScript e ID único mudam."""
     name_table = font["name"]
+    sub = name_table.getDebugName(17) or name_table.getDebugName(2) or "Regular"
+    full = f"{new_family} {sub}".strip()
+    ps = re.sub(r"[^A-Za-z0-9-]", "", f"{new_family}-{sub}".replace(" ", ""))[:63] or "LetraFont-Regular"
+    values = {1: new_family, 4: full, 6: ps, 16: new_family, 3: f"Letra:{ps}", 21: new_family}
     for record in name_table.names:
-        if record.nameID in (1, 4, 6, 16, 21):  # Family, Full, PostScript, Preferred Family, WWS Family
-            record.string = new_family.encode('utf-16-be') if record.isUnicode() else new_family.encode('mac-roman')
+        if record.nameID in values:
+            record.string = values[record.nameID]
+    if "CFF " in font:
+        cff = font["CFF "].cff
+        cff.fontNames = [ps]
+        top = cff.topDictIndex[0]
+        for attr, val in (("FamilyName", new_family), ("FullName", full)):
+            if hasattr(top, attr):
+                setattr(top, attr, val)
+
 
 # ============================================================
 # SVG FONT IMPORT/EXPORT
@@ -467,6 +535,11 @@ def main():
     p_build.add_argument("--input", required=True, help="JSON com parâmetros")
     p_build.set_defaults(func=build_font)
     
+    # glyphs (Studio)
+    p_glyphs = subparsers.add_parser("glyphs", help="Contornos para o Studio")
+    p_glyphs.add_argument("--input", required=True)
+    p_glyphs.set_defaults(func=dump_glyphs)
+
     # export-svg
     p_export = subparsers.add_parser("export-svg", help="Exportar SVGs")
     p_export.add_argument("--input", required=True)

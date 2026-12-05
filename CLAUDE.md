@@ -97,7 +97,12 @@ npm run lint                                      # 0 erros esperados
 - Fase 3 — feita (biblioteca virtualizada, prévia, filtros, busca, painel da família).
 - Fase 4 — feita (coleções com arrastar, coleções inteligentes, tags, favoritos, bandeja, iniciar com
   o Windows, Desativar tudo, aviso Adobe). Pendente: testes manuais e meta de 10 mil fontes.
-- Fases 5–9 — só esqueleto. Próxima: Fase 5.
+- Fase 5 — feita (prévia com OpenType e eixos, comparar, pôster, mapa de glifos, suporta meu texto, Ctrl+K).
+- Fase 6 — feita (saúde, Google Fonts/Fontsource com ativação direta, DaFont pelo navegador, busca
+  unificada Ctrl+Shift+F, filtro de licença). Pendente: teste com o DaFont real e meta de 3 s.
+- Fase 7 — feita (Studio: copiar/colar SVG com guias, exportar/importar SVG, gerar fonte, ativar para
+  testar, editor paper.js). Pendente: teste real Illustrator → Photoshop.
+- Fases 8–9 — só esqueleto. Próxima: Fase 8.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

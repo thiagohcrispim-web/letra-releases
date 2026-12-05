@@ -177,11 +177,6 @@ interface AppState {
 
   // Online
 
-  // Studio actions
-  createGlyphProject: (params: { sourceFaceId: number; newFamilyName: string }) => Promise<void>
-  generateEditedFont: () => Promise<void>
-  exportGlyphsSvg: () => Promise<void>
-  importGlyphsSvg: (svgData: string) => Promise<void>
 
   // Health
   duplicates: FontFace[][]
@@ -343,7 +338,6 @@ type AppActionKeys =
   | 'setConverting' | 'setConversionProgress'
  
   | 'setDuplicates' | 'setConflicts' | 'setCorruptFonts' | 'setMissingFonts'
-  | 'createGlyphProject' | 'generateEditedFont' | 'exportGlyphsSvg' | 'importGlyphsSvg'
   | 'reset';
 
 type AppActions = Pick<AppState, AppActionKeys>;
@@ -602,24 +596,6 @@ export const useStore = create<AppState>()(
     setConflicts: (conflicts) => set({ conflicts }),
     setCorruptFonts: (corruptFonts) => set({ corruptFonts }),
     setMissingFonts: (missingFonts) => set({ missingFonts }),
-    createGlyphProject: async ({ sourceFaceId, newFamilyName }) => {
-      const id = await invokeSafe<number>(COMMANDS.create_glyph_project, { sourceFaceId, newFamilyName })
-      const project = await invokeSafe<GlyphProject | null>(COMMANDS.get_glyph_project, { id })
-      if (project) set({ currentProject: project })
-    },
-    generateEditedFont: async () => {
-      const project = get().currentProject
-      if (!project) return
-      await invokeSafe<string>(COMMANDS.generate_edited_font, { projectId: project.id })
-    },
-    exportGlyphsSvg: async () => {
-      // Implementation would go here
-      console.log('Exporting glyphs SVG')
-    },
-    importGlyphsSvg: async (svgData: string) => {
-      // Implementation would go here
-      console.log('Importing glyphs SVG', svgData)
-    },
 
     reset: () => set(defaultState),
   }))

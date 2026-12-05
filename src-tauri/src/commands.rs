@@ -412,32 +412,100 @@ pub async fn update_glyph_edit(state: State<'_, AppState>, project_id: i64, glyp
 }
 
 #[command]
+pub async fn list_glyph_projects(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+    state.db.list_glyph_projects().await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn delete_glyph_project(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.delete_glyph_project(id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn get_glyph_edits(state: State<'_, AppState>, project_id: i64) -> Result<Vec<crate::db::GlyphEdit>, String> {
+    state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn delete_glyph_edit(state: State<'_, AppState>, project_id: i64, glyph_id: String) -> Result<(), String> {
+    state.db.delete_glyph_edit(project_id, glyph_id).await.map_err(|e| e.to_string())
+}
+
+/// Contornos, métricas e licença da fonte base (lidos pelo fontTools).
+#[command]
+pub async fn studio_glyphs(state: State<'_, AppState>, face_id: i64) -> Result<serde_json::Value, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.dump_glyphs(PathBuf::from(path), face.face_index as i64).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Gera a fonte nova na pasta do Letra. O arquivo original nunca é tocado.
+#[command]
 pub async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
     let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
-    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
-    let safe = project.new_family_name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
-    let output = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("studio").join(format!("{}.otf", safe));
-    let stored_edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?;
-    let edits = stored_edits.into_iter().map(|e| crate::sidecar::GlyphEdit { glyph_id:e.glyph_id, unicode:e.unicode as u32, path_data:e.path_data, advance_width:e.advance_width, lsb:e.lsb }).collect();
-    let path = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.build_edited_font(crate::sidecar::GlyphProjectBuild { project_id, source_font_path: std::path::PathBuf::from(source), glyph_edits: edits, new_family_name: project.new_family_name, output_path: output }).await.map_err(|e| e.to_string())?;
+    let face = state.db.get_face(project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
+    let source = state.db.face_path(project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo da fonte base não encontrado")?;
+    let output = crate::online::data_dir().map_err(|e| e.to_string())?.join("Studio").join(crate::online::safe_name(&project.new_family_name));
+    let edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?.into_iter()
+        .map(|e| crate::sidecar::GlyphEdit { glyph_id: e.glyph_id, unicode: e.unicode.max(0) as u32, path_data: e.path_data, advance_width: e.advance_width, lsb: e.lsb }).collect();
+    let path = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .build_edited_font(crate::sidecar::GlyphProjectBuild { project_id, source_font_path: PathBuf::from(source), glyph_edits: edits, new_family_name: project.new_family_name, output_path: output, index: face.face_index as i64 })
+        .await.map_err(|e| format!("{e:#}"))?;
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// "Ativar para testar": indexa a fonte gerada e ativa na hora.
 #[command]
-pub async fn export_glyphs_svg(state: State<'_, AppState>, project_id: i64, output_dir: String) -> Result<(), String> {
-    let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
-    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
-    let edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?.into_iter().map(|e| crate::sidecar::GlyphEdit { glyph_id:e.glyph_id, unicode:e.unicode as u32, path_data:e.path_data, advance_width:e.advance_width, lsb:e.lsb }).collect();
-    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.export_svg_font(project_id, std::path::PathBuf::from(source), edits, std::path::PathBuf::from(output_dir)).await.map_err(|e| e.to_string())
+pub async fn activate_generated_font(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    let folder = crate::online::data_dir().map_err(|e| e.to_string())?.join("Studio");
+    if !path.starts_with(&folder) { return Err("Só fontes geradas pelo Studio".into()); }
+    let faces = crate::online::import_files(&state.db, &folder, vec![path], "Studio", "Verificar licença").await.map_err(|e| format!("{e:#}"))?;
+    if faces.is_empty() { return Err("A fonte gerada não pôde ser lida".into()); }
+    state.activation.activate_many(&state.db, faces).await.map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("activation-changed", ());
+    Ok(())
 }
 
+/// Lê os .svg de uma pasta (importar fonte em SVG).
 #[command]
-pub async fn import_glyphs_svg(state: State<'_, AppState>, project_id: i64, input_dir: String) -> Result<(), String> {
-    let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
-    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
-    let edits = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.import_svg_font(project_id, std::path::PathBuf::from(input_dir), std::path::PathBuf::from(source)).await.map_err(|e| e.to_string())?;
-    for edit in edits { state.db.upsert_glyph_edit(crate::db::GlyphEdit { project_id, glyph_id:edit.glyph_id, unicode:edit.unicode as i32, path_data:edit.path_data, advance_width:edit.advance_width, lsb:edit.lsb, edited_at:chrono::Utc::now() }).await.map_err(|e| e.to_string())?; }
-    Ok(())
+pub async fn read_svg_dir(dir: String) -> Result<Vec<(String, String)>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg")) && entry.metadata().map(|m| m.len() < 4 * 1024 * 1024).unwrap_or(false) {
+                if let Ok(text) = std::fs::read_to_string(&p) { out.push((p.file_name().unwrap_or_default().to_string_lossy().into_owned(), text)); }
+            }
+            if out.len() >= 5000 { break; }
+        }
+        Ok(out)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Grava SVGs (exportar fonte em SVG), um arquivo por glifo, de forma atômica.
+#[command]
+pub async fn write_svg_files(dir: String, files: Vec<(String, String)>) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = PathBuf::from(dir);
+        for (name, content) in &files {
+            let safe = crate::online::safe_name(name.trim_end_matches(".svg")).replace(' ', "_");
+            crate::online::write_atomic(&dir.join(format!("{safe}.svg")), content.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        Ok(files.len())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Teste de clipboard (7a): nomes dos formatos que o app de origem colocou na área de transferência.
+#[command]
+pub async fn clipboard_formats() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(crate::system::clipboard_formats).await.map_err(|e| e.to_string())?
+}
+
+/// SVG da área de transferência: texto com <svg, depois formatos "image/svg+xml"/"SVG".
+#[command]
+pub async fn clipboard_svg() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(crate::system::clipboard_svg).await.map_err(|e| e.to_string())?
 }
 
 // Converter / Sidecar

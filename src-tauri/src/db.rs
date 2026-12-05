@@ -429,11 +429,36 @@ impl Database {
     pub async fn create_glyph_project(&self, source_face_id: i64, new_family_name: String) -> Result<i64> {
         self.with_connection(move |conn| { conn.execute("INSERT INTO glyph_projects (source_face_id,new_family_name,created_at,updated_at) VALUES (?, ?, datetime('now'), datetime('now'))", params![source_face_id, new_family_name])?; Ok(conn.last_insert_rowid()) }).await
     }
+    /// Projetos do Studio, mais recentes primeiro, com o nome da fonte base.
+    pub async fn list_glyph_projects(&self) -> Result<Vec<serde_json::Value>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT p.id, p.source_face_id, p.new_family_name, p.updated_at, f.full_name,
+                (SELECT COUNT(*) FROM glyph_edits e WHERE e.project_id = p.id)
+                FROM glyph_projects p JOIN faces f ON f.id = p.source_face_id ORDER BY p.updated_at DESC")?;
+            let rows = stmt.query_map([], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "sourceFaceId": r.get::<_, i64>(1)?,
+                "newFamilyName": r.get::<_, String>(2)?, "updatedAt": r.get::<_, String>(3)?, "sourceName": r.get::<_, String>(4)?, "edits": r.get::<_, i64>(5)?})))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    pub async fn delete_glyph_project(&self, id: i64) -> Result<()> {
+        self.with_connection(move |conn| { conn.execute("DELETE FROM glyph_projects WHERE id = ?", params![id])?; Ok(()) }).await
+    }
+
+    pub async fn delete_glyph_edit(&self, project_id: i64, glyph_id: String) -> Result<()> {
+        self.with_connection(move |conn| {
+            conn.execute("DELETE FROM glyph_edits WHERE project_id = ? AND glyph_id = ?", params![project_id, glyph_id])?;
+            conn.execute("UPDATE glyph_projects SET updated_at = datetime('now') WHERE id = ?", params![project_id])?;
+            Ok(())
+        }).await
+    }
+
     pub async fn get_glyph_project(&self, id: i64) -> Result<Option<GlyphProject>> {
         self.with_connection(move |conn| Ok(conn.query_row("SELECT id,source_face_id,new_family_name,created_at,updated_at FROM glyph_projects WHERE id=?", params![id], |r| Ok(GlyphProject { id:r.get(0)?, source_face_id:r.get(1)?, new_family_name:r.get(2)?, created_at:r.get(3)?, updated_at:r.get(4)? })).optional()?)).await
     }
     pub async fn upsert_glyph_edit(&self, edit: GlyphEdit) -> Result<()> {
-        self.with_connection(move |conn| { conn.execute("INSERT INTO glyph_edits (project_id,glyph_id,unicode,path_data,advance_width,lsb,edited_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(project_id,glyph_id) DO UPDATE SET unicode=excluded.unicode,path_data=excluded.path_data,advance_width=excluded.advance_width,lsb=excluded.lsb,edited_at=datetime('now')", params![edit.project_id,edit.glyph_id,edit.unicode,edit.path_data,edit.advance_width,edit.lsb])?; Ok(()) }).await
+        self.with_connection(move |conn| { conn.execute("INSERT INTO glyph_edits (project_id,glyph_id,unicode,path_data,advance_width,lsb,edited_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(project_id,glyph_id) DO UPDATE SET unicode=excluded.unicode,path_data=excluded.path_data,advance_width=excluded.advance_width,lsb=excluded.lsb,edited_at=datetime('now')", params![edit.project_id,edit.glyph_id,edit.unicode,edit.path_data,edit.advance_width,edit.lsb])?; conn.execute("UPDATE glyph_projects SET updated_at = datetime('now') WHERE id = ?", params![edit.project_id])?; Ok(()) }).await
     }
     pub async fn glyph_edits(&self, project_id: i64) -> Result<Vec<GlyphEdit>> {
         self.with_connection(move |conn| { let mut stmt=conn.prepare("SELECT project_id,glyph_id,unicode,path_data,advance_width,lsb,edited_at FROM glyph_edits WHERE project_id=?")?; let edits = stmt.query_map(params![project_id], |r| Ok(GlyphEdit { project_id:r.get(0)?,glyph_id:r.get(1)?,unicode:r.get(2)?,path_data:r.get(3)?,advance_width:r.get(4)?,lsb:r.get(5)?,edited_at:r.get(6)? }))?.collect::<Result<Vec<_>,_>>()?; Ok(edits) }).await

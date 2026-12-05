@@ -1,0 +1,21 @@
+.st-layout { display: flex; flex: 1; overflow: hidden; }
+.st-glyphs { width: 300px; flex-shrink: 0; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; }
+.st-glyphs__filter { margin: var(--space-2); font: inherit; font-size: var(--text-sm); color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 5px 8px; }
+.st-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--color-border); }
+.st-cell { position: relative; background: var(--color-bg); border: 0; padding: 2px; height: 56px; cursor: pointer; color: var(--color-fg); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.st-cell svg { width: 100%; height: 40px; }
+.st-cell span { font-size: 9px; color: var(--color-fg-subtle); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-cell[aria-selected='true'] { background: var(--color-accent-muted); }
+.st-cell[data-edited='true']::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); }
+.st-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.st-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); }
+.st-canvas { flex: 1; min-height: 0; position: relative; background: var(--color-bg); }
+.st-test { border-top: 1px solid var(--color-border); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.st-test input { font: inherit; font-size: var(--text-sm); color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 5px 8px; max-width: 360px; }
+.st-test svg { height: 80px; max-width: 100%; }
+.st-modal { position: fixed; inset: 0; z-index: var(--z-modal, 100); background: rgb(0 0 0 / 0.4); display: flex; align-items: center; justify-content: center; }
+.st-modal__box { width: min(760px, 94vw); max-height: 86vh; overflow: auto; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); box-shadow: var(--shadow-lg); }
+.st-compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.st-compare figure { margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-2); text-align: center; font-size: var(--text-xs); color: var(--color-fg-muted); }
+.st-compare svg { width: 100%; height: 240px; }
+.st-warn { border-left: 3px solid var(--color-warning, #c98a12); padding: var(--space-2) var(--space-3); background: var(--color-bg); font-size: var(--text-sm); }
