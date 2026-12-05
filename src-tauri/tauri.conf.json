@@ -48,7 +48,7 @@
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "installMode": "currentUser",
-        "languages": ["Portuguese (Brazil)"]
+        "languages": ["PortugueseBR"]
       }
     },
     "macOS": {
@@ -61,7 +61,6 @@
     "longDescription": "Letra — Gerenciador, editor e conversor de fontes para Windows. Suas fontes, na mão.",
     "shortDescription": "Gerenciador de fontes para designers",
     "license": "MIT",
-    "licenseFile": "LICENSE",
     "copyright": "© 2026 CrispyPixel",
     "category": "DeveloperTools",
     "externalBin": ["binaries/letra-tools"]

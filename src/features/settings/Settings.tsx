@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Moon, Sun, Monitor } from 'lucide-react'
+import { Moon, Sun, Monitor, RefreshCw } from 'lucide-react'
+import { checkForUpdate, installUpdate, type UpdateInfo } from '../../app/updates'
+import { ONBOARDING_KEY } from '../../app/Onboarding'
 import { Button, Toggle } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
@@ -18,10 +20,15 @@ export function Settings() {
   const [settings, setSettings] = useState<Record<string, string>>({})
   const [autostart, setAutostart] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [version, setVersion] = useState('')
+  const [update, setUpdate] = useState<UpdateInfo | null | undefined>(undefined)
+  const [checking, setChecking] = useState(false)
+  const [installing, setInstalling] = useState(false)
 
   useEffect(() => {
     invokeSafe<Record<string, string>>(COMMANDS.get_settings).then(setSettings).catch((e) => setError(String(e)))
     invokeSafe<boolean>(COMMANDS.get_autostart).then(setAutostart).catch(() => {})
+    invokeSafe<string>(COMMANDS.get_version).then(setVersion).catch(() => {})
   }, [])
 
   const flag = (key: string, fallback = true) => (settings[key] ?? String(fallback)) !== 'false'
@@ -32,6 +39,18 @@ export function Settings() {
   const toggleAutostart = (value: boolean) => {
     setAutostart(value)
     invokeSafe(COMMANDS.set_autostart, { enabled: value }).catch((e) => { setAutostart(!value); setError(String(e)) })
+  }
+
+  const check = () => {
+    setChecking(true); setError(null)
+    checkForUpdate().then(setUpdate).catch((e) => setError(`Não foi possível procurar atualizações: ${e}`)).finally(() => setChecking(false))
+  }
+  const install = () => {
+    setInstalling(true)
+    installUpdate().catch((e) => { setInstalling(false); setError(String(e)) })
+  }
+  const replayOnboarding = () => {
+    invokeSafe(COMMANDS.set_setting, { key: ONBOARDING_KEY, value: 'false' }).then(() => window.location.reload()).catch((e) => setError(String(e)))
   }
 
   return (
@@ -66,7 +85,14 @@ export function Settings() {
 
           <section className="card">
             <h2>Sobre</h2>
-            <p className="muted">Letra — gerenciador de fontes para Windows. Funciona offline e nunca altera seus arquivos de fonte.</p>
+            <p className="muted">Letra {version && `${version} `}— gerenciador de fontes para Windows. Funciona offline e nunca altera seus arquivos de fonte.</p>
+            <div className="row">
+              <Button size="sm" variant="outline" leftIcon={<RefreshCw size={14} />} loading={checking} onClick={check}>Procurar atualizações</Button>
+              {update && <Button size="sm" variant="primary" loading={installing} onClick={install}>Instalar {update.version} e reiniciar</Button>}
+              <Button size="sm" variant="ghost" onClick={replayOnboarding}>Ver a apresentação de novo</Button>
+            </div>
+            {update === null && <p className="muted" role="status">Você já está na versão mais recente.</p>}
+            {update && update.notes && <p className="muted" role="status">{update.notes}</p>}
           </section>
         </div>
       </div>

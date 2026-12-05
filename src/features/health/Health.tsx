@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { Button } from '@components'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
+import { EmptyState } from '@components/EmptyState'
+import { HeartPulse } from 'lucide-react'
 import '../pages.css'
 
 interface Group<T> { key: string; items: T[] }
@@ -50,6 +52,12 @@ export function Health() {
         <div className="page__inner">
           {error && <p className="muted" role="alert" style={{ color: 'var(--color-danger)' }}>{error}</p>}
           <p className="muted">O Letra só aponta os problemas. Nenhum arquivo é apagado ou movido: resolva no Explorador e a biblioteca se atualiza sozinha.</p>
+
+          {data && total === 0 && (
+            <EmptyState icon={<HeartPulse size={24} />} title="Biblioteca saudável">
+              Nenhuma fonte duplicada, em conflito, corrompida ou faltando.
+            </EmptyState>
+          )}
 
           <section className="card">
             <h2>Duplicadas ({data?.duplicates.length ?? 0})</h2>

@@ -8,6 +8,8 @@ import { representativeFace } from '../library/filtering'
 import { GlyphCanvas } from './GlyphCanvas'
 import { glyphToSvg, svgToGlyph, glyphLabel, glyphFileName, hex, type Glyph, type StudioFont, type FontMetrics } from './svgGlyph'
 import '../pages.css'
+import { EmptyState } from '@components/EmptyState'
+import { PenTool } from 'lucide-react'
 import './studio.css'
 
 interface Project { id: number; sourceFaceId: number; newFamilyName: string; updatedAt: string; sourceName: string; edits: number }
@@ -90,7 +92,11 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
           </section>
           <section className="card">
             <h2>Projetos</h2>
-            {projects.length === 0 && <p className="muted">Nenhum projeto ainda.</p>}
+            {projects.length === 0 && (
+              <EmptyState icon={<PenTool size={24} />} title="Nenhum projeto ainda">
+                Escolha uma fonte base acima para editar glifos ou trazer desenhos do Illustrator.
+              </EmptyState>
+            )}
             {projects.map((p) => (
               <div key={p.id} className="coll-row">
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -273,7 +279,7 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
     } catch (e) { setError(String(e)) } finally { setBusy(null) }
   }
 
-  if (error && !font) return <div className="page"><div className="page__head"><Button variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} /></Button><h1>{project.newFamilyName}</h1></div><p className="pv-empty" role="alert">{error}</p></div>
+  if (error && !font) return <div className="page"><div className="page__head"><Button variant="ghost" size="sm" aria-label="Voltar aos projetos" onClick={onClose}><ArrowLeft size={14} /></Button><h1>{project.newFamilyName}</h1></div><p className="pv-empty" role="alert">{error}</p></div>
   if (!font || !glyph) return <div className="page"><p className="pv-empty">Lendo os glifos da fonte base…</p></div>
 
   const shown = effective(glyph)

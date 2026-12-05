@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
     AddFontResourceExW, RemoveFontResourceExW, FONT_RESOURCE_CHARACTERISTICS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_FONTCHANGE,
+    SendNotifyMessageW, HWND_BROADCAST, WM_FONTCHANGE,
 };
 
 use crate::db::Database;
@@ -49,17 +49,68 @@ impl ActivationManager {
     }
 
     /// Ativa várias faces com um único WM_FONTCHANGE no final.
+    ///
+    /// Os arquivos são registrados em paralelo (o Windows pode levar ~300 ms para ler um
+    /// arquivo que ainda não está em cache) e o banco é gravado numa única transação.
     pub async fn activate_many(&self, db: &Database, faces: Vec<(i64, String)>) -> Result<()> {
         let _operation = self.operation.lock().await;
-        let mut changed = false;
+        anyhow::ensure!(!self.closed.load(Ordering::SeqCst), "Ativação encerrada");
         let mut errors = Vec::new();
-        for (face_id, path) in faces {
-            match self.activate_locked(db, face_id, &path).await {
-                Ok(registered) => changed |= registered,
-                Err(e) => errors.push(format!("Face {face_id}: {e:#}")),
+
+        // 1. Resolver caminhos das faces ainda inativas (fora da thread async).
+        let pending: Vec<(i64, String)> = faces.into_iter().filter(|(id, _)| !self.is_active(*id)).collect();
+        let resolved = tokio::task::spawn_blocking(move || {
+            use rayon::prelude::*;
+            pending
+                .into_par_iter()
+                .map(|(id, path)| (id, std::fs::canonicalize(&path).map_err(|_| path)))
+                .collect::<Vec<_>>()
+        })
+        .await?;
+
+        // 2. Cada arquivo é registrado uma vez, mesmo com várias faces nele.
+        let mut faces_ok: Vec<(i64, PathBuf)> = Vec::new();
+        let mut to_register: Vec<PathBuf> = Vec::new();
+        for (id, path) in resolved {
+            match path {
+                Ok(path) => {
+                    if !self.file_loaded(&path, None) && !to_register.contains(&path) {
+                        to_register.push(path.clone());
+                    }
+                    faces_ok.push((id, path));
+                }
+                Err(original) => errors.push(format!("Face {id}: Arquivo de fonte não encontrado: {original}")),
             }
         }
-        if changed {
+        let results = tokio::task::spawn_blocking(move || {
+            use rayon::prelude::*;
+            to_register
+                .into_par_iter()
+                .map(|path| { let ok = register_font(&path, true); (path, ok) })
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut registered: Vec<PathBuf> = Vec::new();
+        let mut failed: HashSet<PathBuf> = HashSet::new();
+        for (path, ok) in results {
+            match ok {
+                Ok(()) => registered.push(path),
+                Err(e) => { errors.push(format!("{e:#}")); failed.insert(path); }
+            }
+        }
+        faces_ok.retain(|(_, p)| !failed.contains(p));
+
+        // 3. Uma transação para todas as faces; se falhar, desfaz o registro no Windows.
+        let rows: Vec<(i64, bool)> = faces_ok.iter().map(|(id, _)| (*id, self.is_pinned(*id))).collect();
+        if let Err(err) = db.set_activations(rows).await {
+            for path in &registered { let _ = register_font(path, false); }
+            return Err(err);
+        }
+        {
+            let mut paths = self.paths.lock().unwrap();
+            for (id, path) in faces_ok { paths.insert(id, path); }
+        }
+        if !registered.is_empty() {
             notify_font_change().await;
         }
         anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
@@ -82,27 +133,6 @@ impl ActivationManager {
         }
         anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
         Ok(())
-    }
-
-    /// Retorna `true` se o arquivo foi registrado agora no Windows.
-    async fn activate_locked(&self, db: &Database, face_id: i64, path: &str) -> Result<bool> {
-        anyhow::ensure!(!self.closed.load(Ordering::SeqCst), "Ativação encerrada");
-        if self.is_active(face_id) {
-            return Ok(false);
-        }
-        let path = std::fs::canonicalize(path).context("Arquivo de fonte não encontrado")?;
-        let already_loaded = self.file_loaded(&path, None);
-        if !already_loaded {
-            register_font(&path, true)?;
-        }
-        if let Err(err) = db.set_activation(face_id, self.is_pinned(face_id)).await {
-            if !already_loaded {
-                let _ = register_font(&path, false);
-            }
-            return Err(err);
-        }
-        self.paths.lock().unwrap().insert(face_id, path);
-        Ok(!already_loaded)
     }
 
     /// Retorna `true` se o arquivo foi removido agora do Windows.
@@ -204,7 +234,7 @@ impl ActivationManager {
                 Err(err) => error!("Erro ao encerrar ativação: {}", err),
             }
         }
-        notify_font_change().await;
+        notify_font_change_now();
     }
 
     /// Algum registro (exceto `except`) usa este arquivo?
@@ -240,21 +270,38 @@ impl Default for ActivationManager {
     }
 }
 
-/// Avisa os outros programas, fora da thread da interface.
+/// Geração do último pedido de aviso; só o mais recente chega a avisar.
+static NOTIFY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Espera sem mudanças antes de avisar os outros programas.
+const NOTIFY_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Avisa os outros programas sem esperar por eles, agrupando mudanças seguidas.
+///
+/// Cada WM_FONTCHANGE faz todos os programas abertos relerem a lista de fontes; enquanto
+/// isso o registro de novas fontes fica lento (≈50 ms cada). Por isso: um único aviso
+/// 300 ms depois da última mudança, e com SendNotifyMessageW, que entrega o aviso a
+/// todas as janelas mas volta na hora (SendMessageTimeoutW esperava cada uma, ≈20 s
+/// depois de ativar 200 fontes com vários apps abertos).
 async fn notify_font_change() {
-    let _ = tokio::task::spawn_blocking(|| unsafe {
-        let mut result = 0;
-        SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_FONTCHANGE,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG,
-            1000,
-            Some(&mut result),
-        );
-    })
-    .await;
+    let generation = NOTIFY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    tokio::spawn(async move {
+        tokio::time::sleep(NOTIFY_DEBOUNCE).await;
+        if NOTIFY_GENERATION.load(Ordering::SeqCst) != generation {
+            return; // Chegou outra mudança; o aviso dela cobre esta.
+        }
+        let _ = tokio::task::spawn_blocking(|| unsafe {
+            let _ = SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, WPARAM(0), LPARAM(0));
+        })
+        .await;
+    });
+}
+
+/// No encerramento não há depois: avisa já.
+fn notify_font_change_now() {
+    NOTIFY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    unsafe {
+        let _ = SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, WPARAM(0), LPARAM(0));
+    }
 }
 
 // Flags zero: registro enumerável na sessão, visível a outros processos.
@@ -527,3 +574,5 @@ mod import_tests {
         Ok(())
     }
 }
+
+

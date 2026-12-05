@@ -10,6 +10,8 @@ import { Button } from '@components/Button'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { CommandPalette } from './CommandPalette'
+import { Onboarding, ONBOARDING_KEY } from './Onboarding'
+import { UpdateNotice } from './UpdateNotice'
 import { FamilyPanel } from '@features/library/FamilyPanel'
 import { PREVIEW_PRESETS } from '@features/library/filtering'
 import './layout.css'
@@ -47,6 +49,13 @@ export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
+  // Apresentação só na primeira abertura (a chave fica nas configurações do banco).
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  useEffect(() => {
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings)
+      .then((s) => { if (s[ONBOARDING_KEY] !== 'true') setShowOnboarding(true) })
+      .catch(() => {})
+  }, [])
 
   // Ctrl+F, ou começar a digitar fora de um campo, leva para a busca da Biblioteca.
   useEffect(() => {
@@ -85,6 +94,7 @@ export function Layout() {
 
   return (
     <div className="flex h-screen bg-bg overflow-hidden">
+      <a href="#conteudo" className="skip-link" onClick={(e) => { e.preventDefault(); document.getElementById('conteudo')?.focus() }}>Pular para o conteúdo</a>
       {/* Sidebar */}
       <aside
         className={clsx(
@@ -157,7 +167,7 @@ export function Layout() {
       </aside>
 
       {/* Área Principal */}
-      <main className="flex-1 flex flex-col overflow-hidden min-w-0">
+      <main id="conteudo" tabIndex={-1} className="flex-1 flex flex-col overflow-hidden min-w-0 outline-none">
         {/* Header Superior */}
         <header className="app-header">
           <div className="app-search">
@@ -230,6 +240,8 @@ export function Layout() {
         <StatusBar activeCount={activeCount} totalFonts={totalFonts} />
         <AdobeHint />
         <CommandPalette />
+        <UpdateNotice />
+        {showOnboarding && <Onboarding onClose={() => setShowOnboarding(false)} />}
       </main>
     </div>
   )

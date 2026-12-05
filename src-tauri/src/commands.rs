@@ -688,3 +688,40 @@ async fn refresh_watchers(state: &AppState) -> Result<(), String> {
 pub async fn list_library_faces(state: State<'_, AppState>) -> Result<Vec<crate::db::LibraryFace>, String> {
     state.db.library_faces().await.map_err(|e|e.to_string())
 }
+
+/// Versão nova disponível no canal de atualização.
+#[derive(serde::Serialize)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub current: String,
+    pub notes: Option<String>,
+}
+
+/// Procura atualização no endpoint configurado. `None` quando já está na última versão.
+#[command]
+pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone() }))
+}
+
+/// Baixa, confere a assinatura, instala e reinicia o app.
+#[command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?
+        .ok_or_else(|| "Nenhuma atualização disponível.".to_string())?;
+    let progress = app.clone();
+    let mut received: usize = 0;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                received += chunk;
+                let _ = progress.emit("update-progress", serde_json::json!({ "received": received, "total": total }));
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}

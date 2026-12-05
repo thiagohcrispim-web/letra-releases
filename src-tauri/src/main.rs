@@ -11,6 +11,8 @@ mod glyphs;
 mod sidecar;
 mod system;
 mod online;
+#[cfg(test)]
+mod perf_bench;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -121,6 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .invoke_handler(tauri::generate_handler![
             // App
             commands::get_version,
+            commands::check_update,
+            commands::install_update,
             commands::open_external,
             // Library / Indexing
             commands::add_folder,

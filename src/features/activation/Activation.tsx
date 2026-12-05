@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Plus, RefreshCw, Zap } from 'lucide-react'
 import { Button } from '@components/Button'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { EmptyState } from '@components/EmptyState'
 import { useStore } from '@lib/store'
 
 interface ActivationEntry {
@@ -77,7 +78,12 @@ export function Activation() {
         <p className="text-sm text-muted mb-4">
           Escolha um arquivo TTF ou OTF e ative para usar em outros aplicativos. Fixar faz a fonte voltar ativa na próxima abertura do Letra.
         </p>
-        {visible.length === 0 && <p className="py-8 text-muted">Nenhuma fonte selecionada. Use “Escolher fonte” para começar.</p>}
+        {visible.length === 0 && (
+          <EmptyState icon={<Zap size={24} />} title="Nenhuma fonte ativa por aqui"
+            actions={<Button disabled={busy} onClick={chooseFont} leftIcon={<Plus size={16} />}>Escolher fonte</Button>}>
+            Ative um arquivo avulso sem instalar no Windows, ou use a Biblioteca para ativar suas pastas.
+          </EmptyState>
+        )}
         <div className="flex flex-col gap-3">
           {visible.map((entry) => (
             <div key={entry.face_id} className="flex items-center gap-4 p-4 border border-border rounded-lg bg-bg-elevated">

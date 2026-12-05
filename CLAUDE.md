@@ -93,7 +93,7 @@ npm run lint                                      # 0 erros esperados
 - Fase 0 — feita.
 - Fase 1 — pronta neste PC (ver docs/validacao/VALIDACAO_ADOBE.md). Pendente: instalador em máquina limpa
   e limpeza de registros após encerramento forçado.
-- Fase 2 — funcional (ver docs/validacao/VALIDACAO_FASE2.md). Pendente: benchmark de 10 mil fontes < 30 s.
+- Fase 2 — funcional (ver docs/validacao/VALIDACAO_FASE2.md). Benchmark de 10 mil fontes: 2,9 s (Fase 9).
 - Fase 3 — feita (biblioteca virtualizada, prévia, filtros, busca, painel da família).
 - Fase 4 — feita (coleções com arrastar, coleções inteligentes, tags, favoritos, bandeja, iniciar com
   o Windows, Desativar tudo, aviso Adobe). Pendente: testes manuais e meta de 10 mil fontes.
@@ -104,7 +104,9 @@ npm run lint                                      # 0 erros esperados
   testar, editor paper.js). Pendente: teste real Illustrator → Photoshop.
 - Fase 8 — feita (conversor em lote TTF/OTF/WOFF/WOFF2/SVG com troca real de contornos, subset, kit web,
   menu de contexto na Biblioteca, progresso e cancelar). Pendente: abrir o kit no navegador em uso real.
-- Fase 9 — só esqueleto. Próxima: Fase 9.
+- Fase 9 — feita (ícone, apresentação, estados vazios, teclado e contraste, atualização automática,
+  benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e
+  60 fps no PC da agência, decidir a meta de memória com WebView2, escolher a licença e publicar a 1ª versão.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

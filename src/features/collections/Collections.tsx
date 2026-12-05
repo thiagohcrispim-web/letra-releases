@@ -4,6 +4,8 @@ import { Plus, Trash2, Sparkles } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { EmptyState } from '@components/EmptyState'
+import { Layers } from 'lucide-react'
 import '../pages.css'
 
 /** Gerencia coleções (renomear, cor, ativar, excluir) e coleções inteligentes. */
@@ -69,7 +71,11 @@ export function Collections() {
 
           <section className="card">
             <h2>Suas coleções</h2>
-            {collections.length === 0 && <p className="muted">Nenhuma coleção ainda.</p>}
+            {collections.length === 0 && (
+              <EmptyState icon={<Layers size={24} />} title="Nenhuma coleção ainda">
+                Agrupe fontes por cliente ou projeto e ative todas de uma vez. Dê um nome acima e clique em Criar.
+              </EmptyState>
+            )}
             {collections.map((c) => {
               const allActive = c.faceIds.length > 0 && c.faceIds.every((id) => activeFaceIds.has(id))
               return (

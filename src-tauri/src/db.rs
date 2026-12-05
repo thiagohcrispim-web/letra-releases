@@ -484,6 +484,19 @@ impl Database {
         }).await
     }
 
+    /// Grava várias ativações numa única transação.
+    pub async fn set_activations(&self, rows: Vec<(i64, bool)>) -> Result<()> {
+        if rows.is_empty() { return Ok(()); }
+        self.with_transaction(move |tx| {
+            let mut stmt = tx.prepare(
+                "INSERT INTO activations (face_id, activated_at, pinned) VALUES (?, datetime('now'), ?)
+                 ON CONFLICT(face_id) DO UPDATE SET activated_at = datetime('now'), pinned = excluded.pinned",
+            )?;
+            for (face_id, pinned) in rows { stmt.execute(params![face_id, pinned])?; }
+            Ok(())
+        }).await
+    }
+
     pub async fn remove_activation(&self, face_id: i64) -> Result<()> {
         self.with_connection(move |conn| {
             conn.execute("DELETE FROM activations WHERE face_id = ?", params![face_id])?;

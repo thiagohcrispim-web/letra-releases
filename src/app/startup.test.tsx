@@ -19,6 +19,6 @@ describe('renderização inicial', () => {
   it('renderiza o shell e a biblioteca vazia sem derrubar a janela', () => {
     const html = renderToStaticMarkup(<StaticRouter location="/"><Layout /><Library /></StaticRouter>)
     expect(html).toContain('Buscar fontes')
-    expect(html).toContain('Nenhuma fonte encontrada')
+    expect(html).toContain('Nenhuma fonte ainda')
   })
 })

@@ -31,6 +31,8 @@ export function toFileUrl(path: string): string {
 export const COMMANDS = {
   // App
   get_version: 'get_version',
+  check_update: 'check_update',
+  install_update: 'install_update',
   open_external: 'open_external',
 
   // Library / Indexing

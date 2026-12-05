@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
 import { Pin, Star, FolderPlus, X } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
@@ -8,6 +8,9 @@ import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { FilterChips } from './FilterChips'
 import { PreviewText } from './PreviewText'
 import { filterFamilies, hasActiveFilters, representativeFace } from './filtering'
+import { EmptyState } from '@components/EmptyState'
+import { SearchX } from 'lucide-react'
+import { useFocusTrap } from '@lib/useFocusTrap'
 import './library.css'
 
 const CARD_MIN = 220
@@ -112,6 +115,9 @@ export function Library() {
 
   // Clique direito: menu com "Converter para…" (a família, ou a seleção se ela fizer parte).
   const [menu, setMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+  useFocusTrap(menuRef, menu !== null, closeMenu)
   const openMenu = (family: FamilyGroup, e: MouseEvent) => {
     e.preventDefault()
     const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
@@ -129,9 +135,38 @@ export function Library() {
     await useStore.getState().refreshCollections()
   }
 
+  // Setas movem a seleção (Shift estende); Home/End vão ao início/fim; Enter abre a prévia.
+  const moveSelection = (e: KeyboardEvent) => {
+    const step = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: columns > 1 ? 1 : 0, ArrowLeft: columns > 1 ? -1 : 0, PageDown: columns * 8, PageUp: -columns * 8 }[e.key]
+    const current = selectedFamilies.length ? order.indexOf(selectedFamilies[selectedFamilies.length - 1]) : -1
+    let next: number
+    if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = order.length - 1
+    else if (step === undefined || step === 0) return false
+    else next = current < 0 ? 0 : Math.min(order.length - 1, Math.max(0, current + step))
+    e.preventDefault()
+    const family = order[next]
+    if (!family) return true
+    selectFamily(family, e.shiftKey ? 'range' : 'single', order)
+    if (!e.shiftKey) setPanelFamily(family)
+    virtualizer.scrollToIndex(Math.floor(next / columns), { align: 'auto' })
+    return true
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!selectedFamilies.length || (e.target as HTMLElement).closest('input, select, textarea')) return
-    if (e.key === ' ') {
+    if ((e.target as HTMLElement).closest('input, select, textarea')) return
+    if (moveSelection(e)) return
+    if (!selectedFamilies.length) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      setPanelFamily(selectedFamilies[selectedFamilies.length - 1])
+      navigate('/preview')
+    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      // Menu de contexto pelo teclado, ancorado no canto da lista.
+      e.preventDefault()
+      const box = scrollRef.current?.getBoundingClientRect()
+      setMenu({ x: (box?.left ?? 0) + 24, y: (box?.top ?? 0) + 24, ids: selectedFaceIds() })
+    } else if (e.key === ' ') {
       // Espaço: ativa as selecionadas; se todas já estão ativas, desativa.
       e.preventDefault()
       const ids = selectedFaceIds()
@@ -157,7 +192,15 @@ export function Library() {
     <div className="lib">
       {menu && (
         <div className="lib-menu-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }}>
-          <div className="lib-menu" role="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+          <div ref={menuRef} className="lib-menu" role="menu" aria-label="Ações das fontes selecionadas" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              // Setas percorrem os itens do menu.
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+              e.preventDefault()
+              const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+              const i = items.indexOf(document.activeElement as HTMLElement)
+              items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+            }}>
             <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
               Converter para… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
             </button>
@@ -191,12 +234,17 @@ export function Library() {
       )}
 
       {filtered.length === 0 ? (
-        <div className="lib-empty">
-          <h3>{families.length === 0 ? 'Nenhuma fonte ainda' : 'Nada encontrado'}</h3>
-          <p>{families.length === 0 ? 'Adicione uma pasta de fontes para começar. A indexação roda em segundo plano.' : 'Tente outra busca ou limpe os filtros.'}</p>
-          {families.length === 0 && <Button variant="primary" leftIcon={<FolderPlus size={16} />} onClick={() => addFolder().catch(console.error)}>Adicionar pasta</Button>}
-          {families.length > 0 && filtering && <Button variant="ghost" onClick={() => { useStore.getState().clearFilters(); useStore.getState().setSearchQuery('') }}>Limpar busca e filtros</Button>}
-        </div>
+        families.length === 0 ? (
+          <EmptyState icon={<FolderPlus size={24} />} title="Nenhuma fonte ainda"
+            actions={<Button variant="primary" leftIcon={<FolderPlus size={16} />} onClick={() => addFolder().catch(console.error)}>Adicionar pasta</Button>}>
+            Adicione uma pasta de fontes para começar. A indexação roda em segundo plano e você pode usar o app enquanto isso.
+          </EmptyState>
+        ) : (
+          <EmptyState icon={<SearchX size={24} />} title="Nada encontrado"
+            actions={filtering && <Button variant="ghost" onClick={() => { useStore.getState().clearFilters(); useStore.getState().setSearchQuery('') }}>Limpar busca e filtros</Button>}>
+            Nenhuma família combina com a busca ou os filtros atuais.
+          </EmptyState>
+        )
       ) : (
         <div ref={scrollRef} className="lib-scroll" tabIndex={0} onKeyDown={onKeyDown}
           role={viewMode === 'grid' ? 'grid' : 'listbox'} aria-multiselectable="true" aria-label="Famílias de fontes">
