@@ -73,6 +73,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::list_library_faces,
             commands::get_face,
             commands::search_faces,
+            commands::search_face_ids,
+            commands::read_face_bytes,
             // Activation
             commands::activate_face,
             commands::deactivate_face,
@@ -97,6 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::remove_tag,
             commands::list_tags,
             commands::toggle_favorite,
+            commands::set_favorites,
             // Health
             commands::find_duplicates,
             commands::find_conflicts,

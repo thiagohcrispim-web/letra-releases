@@ -1,93 +1,44 @@
-import { toFileUrl } from './tauri'
+import { invoke } from '@tauri-apps/api/core'
 
-interface FontFaceEntry {
-  family: string
-  urls: string[]
-  loaded: Promise<FontFace[]>
-  lastUsed: number
-}
+// Carrega faces sob demanda para a prévia e mantém no máximo MAX faces na memória (LRU).
+// Cada face ganha um nome CSS próprio, então peso e itálico vêm do próprio arquivo.
 
-const MAX_CACHE_SIZE = 200
-const cache = new Map<string, FontFaceEntry>()
-let accessCounter = 0
+const MAX = 200
+const cache = new Map<number, { face: FontFace; ready: Promise<string | null> }>()
 
-export function loadFontFamily(family: string, facePaths: string[]): Promise<FontFace[]> {
-  const key = family.toLowerCase()
-  const now = ++accessCounter
+export const cssFamily = (faceId: number) => `letra-face-${faceId}`
 
-  const existing = cache.get(key)
-  if (existing) {
-    existing.lastUsed = now
-    return existing.loaded
+/** Resolve com o nome CSS da face, ou null se a fonte não puder ser lida. */
+export function loadFace(faceId: number): Promise<string | null> {
+  const hit = cache.get(faceId)
+  if (hit) {
+    // Reinserir move para o fim: o primeiro do Map é o menos usado.
+    cache.delete(faceId)
+    cache.set(faceId, hit)
+    return hit.ready
   }
-
-  if (cache.size >= MAX_CACHE_SIZE) {
-    evictOldest()
-  }
-
-  const fontFaces = facePaths.map((path, i) => {
-    const url = toFileUrl(path)
-    return new FontFace(`${family} ${i}`, `url("${url}")`, {
-      style: 'normal',
-      weight: '400',
-      display: 'swap',
+  const name = cssFamily(faceId)
+  let fontFace: FontFace | null = null
+  const ready = invoke<ArrayBuffer>('read_face_bytes', { faceId })
+    .then(async (bytes) => {
+      fontFace = new FontFace(name, bytes, { display: 'swap' })
+      await fontFace.load()
+      document.fonts.add(fontFace)
+      const entry = cache.get(faceId)
+      if (entry) entry.face = fontFace
+      return name
     })
-  })
-
-  const loadedPromise = Promise.all(
-    fontFaces.map((ff) => {
-      document.fonts.add(ff)
-      return ff.load().catch(() => ff)
-    })
-  )
-
-  cache.set(key, {
-    family,
-    urls: facePaths,
-    loaded: loadedPromise,
-    lastUsed: now,
-  })
-
-  return loadedPromise
-}
-
-export function unloadFontFamily(family: string): void {
-  const key = family.toLowerCase()
-  const entry = cache.get(key)
-  if (entry) {
-    entry.loaded.then((faces) => {
-      faces.forEach((ff) => document.fonts.delete(ff))
-    })
-    cache.delete(key)
+    .catch(() => null)
+  cache.set(faceId, { face: fontFace as unknown as FontFace, ready })
+  while (cache.size > MAX) {
+    const [oldest, entry] = cache.entries().next().value as [number, { face: FontFace | null }]
+    cache.delete(oldest)
+    if (entry.face) document.fonts.delete(entry.face)
   }
-}
-
-export function preloadFontFamilies(families: Array<{ family: string; paths: string[] }>): void {
-  families.forEach(({ family, paths }) => {
-    loadFontFamily(family, paths)
-  })
-}
-
-function evictOldest(): void {
-  let oldestKey: string | null = null
-  let oldestTime = Infinity
-
-  cache.forEach((entry, key) => {
-    if (entry.lastUsed < oldestTime) {
-      oldestTime = entry.lastUsed
-      oldestKey = key
-    }
-  })
-
-  if (oldestKey) {
-    unloadFontFamily(oldestKey)
-  }
+  return ready
 }
 
 export function clearFontCache(): void {
-  cache.forEach((_, key) => unloadFontFamily(key))
-}
-
-export function getCachedFamilies(): string[] {
-  return Array.from(cache.keys())
+  cache.forEach((entry) => entry.face && document.fonts.delete(entry.face))
+  cache.clear()
 }

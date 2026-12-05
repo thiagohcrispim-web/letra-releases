@@ -77,6 +77,14 @@ impl Indexer {
     pub async fn cancel_indexing(&self) { self.cancel.store(true,Ordering::SeqCst); }
 
     async fn run_once(&self) -> Result<()> {
+        self.db.with_connection(|conn| {
+            let current:Option<String>=conn.query_row("SELECT value FROM settings WHERE key='parser_version'",[],|r|r.get(0)).ok();
+            if current.as_deref()!=Some(PARSER_VERSION) {
+                conn.execute("UPDATE files SET mtime=-1 WHERE status IN ('ok','duplicate')",[])?;
+                conn.execute("INSERT INTO settings(key,value) VALUES('parser_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')",[PARSER_VERSION])?;
+            }
+            Ok(())
+        }).await?;
         let folders = self.db.list_folders().await?;
         let snapshot = self.db.with_connection(|conn| {
             let mut stmt = conn.prepare("SELECT path,size,mtime,status FROM files")?;
@@ -229,6 +237,32 @@ pub(crate) fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
     };
     work().unwrap_or_else(|err|failed_file(folder_id,path,err.to_string()))
 }
+/// Sobe quando o parser passa a extrair dados novos: força a releitura da biblioteca.
+pub(crate) const PARSER_VERSION:&str="2";
+
+/// Classificação pela OS/2 (sFamilyClass) e, na falta dela, pelo PANOSE.
+fn classify(font:&read_fonts::FontRef<'_>,os2:Option<&read_fonts::tables::os2::Os2<'_>>)->Option<String>{
+    if font.post().map(|p|p.is_fixed_pitch()!=0).unwrap_or(false){return Some("mono".into());}
+    let os2=os2?;
+    let class=match (os2.s_family_class()>>8) as u8 {
+        1..=7=>Some("serif"), 8=>Some("sans"), 10=>Some("script"), 9|12=>Some("display"), _=>None,
+    };
+    if let Some(c)=class {return Some(c.into());}
+    let panose=os2.panose_10();
+    let c=match panose.first().copied().unwrap_or(0) {
+        3=>"script", 4|5=>"display",
+        2=>match panose.get(1).copied().unwrap_or(0){11..=13=>"sans",2..=10=>"serif",_=>return None},
+        _=>return None,
+    };
+    Some(c.into())
+}
+
+/// Tem todos os acentos usados em português?
+fn supports_pt_br(font:&read_fonts::FontRef<'_>)->bool{
+    let Ok(cmap)=font.cmap() else {return false};
+    "ÁÀÂÃÉÊÍÓÔÕÚÇáàâãéêíóôõúç".chars().all(|c|cmap.map_codepoint(c).is_some())
+}
+
 fn parse_face(font:read_fonts::FontRef<'_>,index:i32)->Result<FontFace>{
     let name=font.name()?;
     let get=|id:NameId|name.name_record().iter().filter(|r|r.name_id()==id).filter_map(|r|r.string(name.string_data()).ok()).map(|s|s.to_string()).find(|s|!s.is_empty());
@@ -237,9 +271,10 @@ fn parse_face(font:read_fonts::FontRef<'_>,index:i32)->Result<FontFace>{
     let os2=font.os2().ok();
     let italic=os2.as_ref().map(|o|o.fs_selection().bits()&1!=0).unwrap_or(false);
     let width_class=os2.as_ref().map(|o|o.us_width_class()).unwrap_or(5).clamp(1,9) as usize;
-    let classification=font.post().ok().filter(|p|p.is_fixed_pitch()!=0).map(|_|"mono".to_string());
+    let classification=classify(&font,os2.as_ref());
+    let scripts=if supports_pt_br(&font){r#"["pt-BR"]"#}else{"[]"};
     Ok(FontFace{id:0,file_id:0,face_index:index,full_name:get(NameId::FULL_NAME).unwrap_or_else(||format!("{} {}",family,subfamily)),postscript_name:get(NameId::POSTSCRIPT_NAME).unwrap_or_else(||format!("{}-{}",family,subfamily)),family,subfamily,
         weight:os2.as_ref().map(|o|o.us_weight_class() as i32).unwrap_or(400),width:[0,50,62,75,87,100,112,125,150,200][width_class],italic,classification,
         is_variable:font.fvar().is_ok(),glyph_count:font.maxp()?.num_glyphs() as i32,
-        designer:get(NameId::DESIGNER),foundry:get(NameId::MANUFACTURER),version:get(NameId::VERSION_STRING),license:get(NameId::LICENSE_DESCRIPTION),embedding_flags:os2.map(|o|o.fs_type() as i32),scripts:"[]".into(),axes_json:"{}".into(),features_json:"{}".into()})
+        designer:get(NameId::DESIGNER),foundry:get(NameId::MANUFACTURER),version:get(NameId::VERSION_STRING),license:get(NameId::LICENSE_DESCRIPTION),embedding_flags:os2.map(|o|o.fs_type() as i32),scripts:scripts.into(),axes_json:"{}".into(),features_json:"{}".into()})
 }

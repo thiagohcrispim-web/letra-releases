@@ -28,7 +28,7 @@ async function loadLibrary() {
 }
 
 function AppRoutes() {
-  const { theme, setTheme } = useStore()
+  const theme = useStore((s) => s.theme)
 
   useEffect(() => {
     const applyTheme = () => {

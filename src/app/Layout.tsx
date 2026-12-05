@@ -1,13 +1,16 @@
-import { Outlet, NavLink, useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { clsx } from 'clsx'
 import {
-  LayoutDashboard, Search, Layers, ToggleRight, Database, Zap,
+  LayoutDashboard, Search, Layers, Zap,
   Wrench, Settings, ChevronLeft, ChevronRight, Sun, Moon, Monitor,
-  Type, Box, Heart, Activity, GitCompare, Maximize2, Plus
+  Type, Activity, GitCompare, Maximize2
 } from 'lucide-react'
 import { Button } from '@components/Button'
-import { Toggle } from '@components/Toggle'
 import { useStore } from '@lib/store'
+import { FamilyPanel } from '@features/library/FamilyPanel'
+import { PREVIEW_PRESETS } from '@features/library/filtering'
+import './layout.css'
 
 const NAV_ITEMS = [
   { path: '/', label: 'Biblioteca', icon: LayoutDashboard, shortcut: '1' },
@@ -21,11 +24,6 @@ const NAV_ITEMS = [
   { path: '/settings', label: 'Ajustes', icon: Settings, shortcut: ',' },
 ] as const
 
-const TOOLS = [
-  { path: '/studio', label: 'Studio', icon: Type, description: 'Editor de glifos (E)' },
-  { path: '/converter', label: 'Converter', icon: Wrench, description: 'Conversão em lote (Ctrl+Shift+E)' },
-  { path: '/health', label: 'Saúde', icon: Activity, description: 'Duplicadas, conflitos, corrompidas' },
-] as const
 
 export function Layout() {
   const {
@@ -35,14 +33,38 @@ export function Layout() {
     setTheme,
     activeFaceIds,
     families,
-    setRightPanel,
     rightPanelOpen,
-    rightPanelTab,
     activationError,
     searchQuery,
     setSearchQuery,
+    previewText,
+    setPreviewText,
+    previewSize,
+    setPreviewSize,
   } = useStore()
   const location = useLocation()
+  const navigate = useNavigate()
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  // Ctrl+F, ou começar a digitar fora de um campo, leva para a busca da Biblioteca.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        if (location.pathname !== '/') navigate('/')
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && /\p{L}|\p{N}/u.test(e.key) && location.pathname === '/') {
+        searchRef.current?.focus()
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault()
+        handleThemeToggle()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   const activeCount = activeFaceIds.size
   const totalFonts = families.reduce((sum, f) => sum + f.faceCount, 0)
@@ -123,32 +145,6 @@ export function Layout() {
 
         <div className="border-t border-border pt-3 px-2" aria-hidden="true" />
 
-        {/* Ferramentas */}
-        <div className={clsx('space-y-1', sidebarCollapsed && 'hidden')}>
-          <p className="px-3 py-1 text-xs font-semibold text-subtle uppercase tracking-wide">Ferramentas</p>
-          {TOOLS.map((tool) => {
-            const isActive = location.pathname === tool.path
-            const Icon = tool.icon
-            return (
-              <NavLink
-                key={tool.path}
-                to={tool.path}
-                className={clsx(
-                  'flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-fast',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2',
-                  isActive ? 'bg-accent-muted text-accent' : 'text-fg-muted hover:bg-bg-hover hover:text-fg'
-                )}
-                title={tool.description}
-              >
-                <Icon size={18} aria-hidden="true" />
-                <span className="truncate">{tool.label}</span>
-              </NavLink>
-            )
-          })}
-        </div>
-
-        <div className="border-t border-border pt-3 px-2" aria-hidden="true" />
-
         {/* Coleções na sidebar (resumido) */}
         {!sidebarCollapsed && (
           <div className="space-y-1">
@@ -185,42 +181,49 @@ export function Layout() {
       {/* Área Principal */}
       <main className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Header Superior */}
-        <header className="flex items-center justify-between h-[56px] px-4 border-b border-border bg-bg-elevated/80 backdrop-blur-sm sticky top-0 z-20">
-          <div className="flex-1 max-w-2xl">
+        <header className="app-header">
+          <div className="app-search">
+            <Search size={16} aria-hidden="true" />
             <input
+              ref={searchRef}
               type="search"
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Buscar fontes… (Ctrl+F)"
-              className="w-full px-4 py-2 pl-10 bg-bg hover:bg-bg-elevated border border-border rounded-lg text-base transition-fast focus:border-accent focus:ring-2 focus:ring-accent-muted"
+              onChange={(event) => {
+                setSearchQuery(event.target.value)
+                if (location.pathname !== '/') navigate('/')
+              }}
+              placeholder="Buscar fontes, designers, tags… (Ctrl+F)"
               aria-label="Buscar fontes"
               autoComplete="off"
               spellCheck={false}
             />
           </div>
 
-          <div className="flex items-center gap-2 ml-4">
-            <Toggle
-              checked={theme === 'dark'}
-              onChange={handleThemeToggle}
-              size="sm"
-              aria-label={theme === 'dark' ? 'Tema claro' : theme === 'light' ? 'Tema do sistema' : 'Tema escuro'}
+          <div className="app-preview-controls">
+            <input
+              className="app-preview-text"
+              value={previewText}
+              onChange={(e) => setPreviewText(e.target.value)}
+              placeholder="Texto de prévia"
+              aria-label="Texto de prévia"
+            />
+            <select
+              aria-label="Predefinições de texto"
+              value=""
+              onChange={(e) => e.target.value && setPreviewText(e.target.value)}
             >
+              <option value="">Aa ▾</option>
+              {PREVIEW_PRESETS.map((p) => <option key={p.label} value={p.text}>{p.label}</option>)}
+            </select>
+            <label className="app-size">
+              <span>{previewSize}pt</span>
+              <input type="range" min={8} max={300} value={previewSize}
+                onChange={(e) => setPreviewSize(Number(e.target.value))} aria-label="Tamanho da prévia" />
+            </label>
+            <Button variant="ghost" size="sm" onClick={handleThemeToggle}
+              aria-label={`Tema: ${theme === 'dark' ? 'escuro' : theme === 'light' ? 'claro' : 'do sistema'} (Ctrl+Shift+L)`}
+              title="Alternar tema (Ctrl+Shift+L)">
               <ThemeIcon size={18} />
-            </Toggle>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setRightPanel(!rightPanelOpen)}
-              aria-label={rightPanelOpen ? 'Fechar painel lateral' : 'Abrir painel lateral'}
-              aria-expanded={rightPanelOpen}
-            >
-              <ToggleRight size={18} />
-            </Button>
-
-            <Button variant="outline" size="sm" className="hidden sm:flex">
-              Paleta de comandos <kbd className="px-1.5 py-0.5 ml-1 text-xs bg-bg-active rounded">Ctrl+K</kbd>
             </Button>
           </div>
         </header>
@@ -242,54 +245,7 @@ export function Layout() {
             )}
             aria-label="Painel de detalhes"
           >
-            {rightPanelOpen && (
-              <div className="flex h-full flex-col">
-                <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-                  <h2 className="font-semibold text-fg">Detalhes</h2>
-                  <Button variant="ghost" size="sm" onClick={() => setRightPanel(false)} aria-label="Fechar painel">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                  </Button>
-                </div>
-                <div role="tablist" className="flex border-b border-border px-2" aria-label="Abas do painel">
-                  {[
-                    { id: 'glyphs', label: 'Glifos', icon: Box },
-                    { id: 'opentype', label: 'OpenType', icon: Zap },
-                    { id: 'info', label: 'Info', icon: Type },
-                    { id: 'studio', label: 'Studio', icon: Wrench },
-                  ].map((tab) => {
-                    const Icon = tab.icon
-                    const isActive = rightPanelTab === tab.id
-                    return (
-                      <button
-                        key={tab.id}
-                        role="tab"
-                        aria-selected={isActive}
-                        aria-controls={`${tab.id}-panel`}
-                        id={`${tab.id}-tab`}
-                        onClick={() => setRightPanel(true, tab.id as any)}
-                        className={clsx(
-                          'flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-t-md transition-fast',
-                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2',
-                          isActive ? 'text-accent bg-bg-elevated border-b-2 border-accent -mb-px' : 'text-muted hover:text-fg hover:bg-bg-hover'
-                        )}
-                      >
-                        <Icon size={16} aria-hidden="true" />
-                        <span>{tab.label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="flex-1 p-4 overflow-y-auto" role="tabpanel" aria-labelledby={`${rightPanelTab}-tab`}>
-                  {rightPanelTab === 'glyphs' && <GlyphsPanel />}
-                  {rightPanelTab === 'opentype' && <OpenTypePanel />}
-                  {rightPanelTab === 'info' && <InfoPanel />}
-                  {rightPanelTab === 'studio' && <StudioPanel />}
-                </div>
-              </div>
-            )}
+            {rightPanelOpen && <FamilyPanel />}
           </aside>
         </div>
 
@@ -309,73 +265,6 @@ export function Layout() {
           </div>
         </footer>
       </main>
-    </div>
-  )
-}
-
-function GlyphsPanel() {
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted">Selecione uma fonte para ver os glifos</p>
-      <div className="grid grid-cols-8 gap-1" role="list" aria-label="Mapa de glifos">
-        {Array.from({ length: 64 }).map((_, i) => (
-          <button
-            key={i}
-            className="aspect-square bg-bg border border-border rounded hover:bg-bg-hover transition-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            aria-label={`Glifo ${i + 1}`}
-          >
-            <span className="text-xs text-subtle">U+{i.toString(16).toUpperCase().padStart(4, '0')}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function OpenTypePanel() {
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted">Selecione uma fonte para ver recursos OpenType</p>
-      <div className="space-y-2">
-        {['liga', 'calt', 'dlig', 'ss01', 'ss02', 'smcp', 'onum', 'tnum'].map((feat) => (
-          <label key={feat} className="flex items-center justify-between">
-            <span className="text-sm font-mono text-fg">{feat}</span>
-            <Toggle size="sm" checked={false} onChange={() => {}} />
-          </label>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function InfoPanel() {
-  const { families, selectedFaceIds } = useStore()
-  const face = families.flatMap((family) => family.faces).find((item) => item.id === selectedFaceIds[0])
-  if (!face) return <p className="text-sm text-muted">Selecione uma fonte para ver detalhes</p>
-  return (
-    <div className="space-y-3 text-sm">
-      <dl className="space-y-2">
-        {[
-          ['Família', face.family], ['Estilo', face.subfamily], ['Designer', face.designer || '—'],
-          ['Foundry', face.foundry || '—'], ['Versão', face.version || '—'], ['Licença', face.license || '—'],
-          ['Formato', face.format], ['Caminho', face.filePath],
-          ['Origem', face.source || 'Local'], ['Licença', face.licenseHint || face.license || '—'],
-        ].map(([label, value]) => (
-          <div key={label} className="flex justify-between">
-            <dt className="text-muted">{label}</dt>
-            <dd className="text-fg font-mono truncate max-w-[200px] text-right">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  )
-}
-
-function StudioPanel() {
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted">Abra uma fonte no Studio para editar glifos</p>
-      <Button variant="primary" className="w-full">Abrir no Studio (E)</Button>
     </div>
   )
 }

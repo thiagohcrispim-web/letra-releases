@@ -106,6 +106,23 @@ pub async fn get_face(state: State<'_, AppState>, id: i64) -> Result<Option<crat
     state.db.get_face(id).await.map_err(|e| e.to_string())
 }
 
+/// Bytes da fonte para a prévia, em binário puro (sem JSON). Só arquivos já indexados.
+#[command]
+pub async fn read_face_bytes(state: State<'_, AppState>, face_id: i64) -> Result<tauri::ipc::Response, String> {
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        if size > 64 * 1024 * 1024 { return Err("Arquivo grande demais para prévia".into()); }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[command]
+pub async fn search_face_ids(state: State<'_, AppState>, query: String) -> Result<Vec<i64>, String> {
+    state.db.search_face_ids(query).await.map_err(|e| e.to_string())
+}
+
 #[command]
 pub async fn search_faces(state: State<'_, AppState>, query: String) -> Result<Vec<crate::db::FontFace>, String> {
     state.db.search_faces_fts(query).await.map_err(|e| e.to_string())
@@ -218,6 +235,11 @@ pub async fn remove_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), S
 #[command]
 pub async fn list_tags(state: State<'_, AppState>) -> Result<Vec<crate::db::Tag>, String> {
     Ok(Vec::new())
+}
+
+#[command]
+pub async fn set_favorites(state: State<'_, AppState>, face_ids: Vec<i64>, favorite: bool) -> Result<(), String> {
+    state.db.set_favorites(face_ids, favorite).await.map_err(|e| e.to_string())
 }
 
 #[command]

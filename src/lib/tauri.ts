@@ -47,6 +47,8 @@ export const COMMANDS = {
   list_library_faces: 'list_library_faces',
   get_face: 'get_face',
   search_faces: 'search_faces',
+  search_face_ids: 'search_face_ids',
+  set_favorites: 'set_favorites',
 
   // Activation
   activate_face: 'activate_face',

@@ -68,6 +68,32 @@ export interface Tag {
   name: string
 }
 
+export interface LibraryFilters {
+  classification: string[]
+  variableOnly: boolean
+  activeOnly: boolean
+  favoritesOnly: boolean
+  ptBrOnly: boolean
+  supportsText: string
+  weightRange: [number, number]
+  widthRange: [number, number]
+  italic: boolean | null
+}
+
+/** Coleção inteligente: busca + filtros salvos, avaliados ao vivo. */
+export interface SmartCollection {
+  id: number
+  name: string
+  color: string
+  rules: { query: string; filters: LibraryFilters }
+}
+
+export interface IndexingStatus {
+  running: boolean
+  total_files: number
+  processed_files: number
+}
+
 export interface GlyphProject {
   id: number
   sourceFaceId: number
@@ -98,16 +124,17 @@ interface AppState {
   families: FamilyGroup[]
   selectedFaceIds: number[]
   searchQuery: string
-  filters: {
-    classification: string[]
-    variableOnly: boolean
-    activeOnly: boolean
-    favoritesOnly: boolean
-    supportsText: string
-    weightRange: [number, number]
-    widthRange: [number, number]
-    italic: boolean | null
-  }
+  filters: LibraryFilters
+  /** Famílias selecionadas na lista (seleção múltipla). */
+  selectedFamilies: string[]
+  /** Família aberta no painel lateral. */
+  panelFamily: string | null
+  /** Coleção inteligente aplicada como filtro na Biblioteca. */
+  activeSmartCollectionId: number | null
+  smartCollections: SmartCollection[]
+  /** face_id -> ids das tags */
+  faceTags: Map<number, number[]>
+  indexing: IndexingStatus | null
   viewMode: 'list' | 'grid' | 'poster'
 
   // Activation
@@ -178,6 +205,12 @@ interface AppState {
   setFilters: (filters: Partial<AppState['filters']>) => void
   clearFilters: () => void
 
+  /** Clique numa família: simples, Ctrl (alterna) ou Shift (intervalo em `ordered`). */
+  selectFamily: (family: string, mode: 'single' | 'toggle' | 'range', ordered: string[]) => void
+  setPanelFamily: (family: string | null) => void
+  /** Ativa ou desativa várias faces num único pedido ao núcleo. */
+  setFacesActive: (faceIds: number[], active: boolean) => Promise<void>
+  setFavorites: (faceIds: number[], favorite: boolean) => Promise<void>
   toggleFaceSelection: (faceId: number, multi?: boolean) => void
   clearSelection: () => void
   selectAllVisible: (faceIds: number[]) => void
@@ -225,11 +258,12 @@ interface AppState {
   reset: () => void
 }
 
-const defaultFilters = {
+const defaultFilters: LibraryFilters = {
   classification: [] as string[],
   variableOnly: false,
   activeOnly: false,
   favoritesOnly: false,
+  ptBrOnly: false,
   supportsText: '',
   weightRange: [100, 900] as [number, number],
   widthRange: [50, 200] as [number, number],
@@ -246,6 +280,12 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   selectedFaceIds: [],
   searchQuery: '',
   filters: defaultFilters,
+  selectedFamilies: [],
+  panelFamily: null,
+  activeSmartCollectionId: null,
+  smartCollections: [],
+  faceTags: new Map(),
+  indexing: null,
   viewMode: 'list',
   activeFaceIds: new Set(),
   pinnedFaceIds: new Set(),
@@ -283,6 +323,7 @@ type AppActionKeys =
   | 'setFolders' | 'addFolder' | 'removeFolder'
   | 'setFamilies' | 'updateFace' | 'removeFace'
   | 'setSearchQuery' | 'setFilters' | 'clearFilters'
+  | 'selectFamily' | 'setPanelFamily' | 'setFacesActive' | 'setFavorites'
   | 'toggleFaceSelection' | 'clearSelection' | 'selectAllVisible'
   | 'setActiveFaces' | 'toggleFaceActivation' | 'setActivating' | 'togglePin'
   | 'setCollections' | 'addCollection' | 'updateCollection' | 'deleteCollection'
@@ -335,6 +376,50 @@ export const useStore = create<AppState>()(
     setFilters: (filters) => set((s) => ({ filters: { ...s.filters, ...filters } })),
     clearFilters: () => set({ filters: defaultFilters }),
 
+    selectFamily: (family, mode, ordered) =>
+      set((s) => {
+        if (mode === 'single') return { selectedFamilies: [family] }
+        if (mode === 'toggle') {
+          return {
+            selectedFamilies: s.selectedFamilies.includes(family)
+              ? s.selectedFamilies.filter((f) => f !== family)
+              : [...s.selectedFamilies, family],
+          }
+        }
+        const anchor = s.selectedFamilies[s.selectedFamilies.length - 1]
+        const from = anchor ? ordered.indexOf(anchor) : -1
+        const to = ordered.indexOf(family)
+        if (from < 0 || to < 0) return { selectedFamilies: [family] }
+        const [a, b] = from < to ? [from, to] : [to, from]
+        // Mantém a âncora por último para o próximo Shift+clique.
+        const range = ordered.slice(a, b + 1).filter((f) => f !== anchor)
+        return { selectedFamilies: [...new Set([...s.selectedFamilies, ...range, anchor])] }
+      }),
+    setPanelFamily: (panelFamily) => set({ panelFamily, rightPanelOpen: panelFamily !== null }),
+    setFacesActive: async (faceIds, active) => {
+      if (!faceIds.length) return
+      get().setActivating(faceIds[0], true)
+      set({ activationError: null })
+      try {
+        await invokeSafe(active ? COMMANDS.activate_family : COMMANDS.deactivate_family, { faceIds })
+      } catch (error) {
+        set({ activationError: String(error) })
+      } finally {
+        // Mesmo com falha parcial, mostrar o estado confirmado pelo núcleo.
+        get().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces).catch(() => [...get().activeFaceIds]))
+        get().setActivating(faceIds[0], false)
+      }
+    },
+    setFavorites: async (faceIds, favorite) => {
+      if (!faceIds.length) return
+      await invokeSafe(COMMANDS.set_favorites, { faceIds, favorite })
+      set((s) => {
+        const next = new Set(s.favoriteFaceIds)
+        faceIds.forEach((id) => (favorite ? next.add(id) : next.delete(id)))
+        const families = s.families.map((fam) => ({ ...fam, favoriteCount: fam.faces.filter((f) => next.has(f.id)).length }))
+        return { favoriteFaceIds: next, families }
+      })
+    },
     toggleFaceSelection: (faceId, multi = false) =>
       set((s) => ({
         selectedFaceIds: multi

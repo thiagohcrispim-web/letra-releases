@@ -161,6 +161,11 @@ pub struct FontFace {
     pub features_json: String,
 }
 
+/// Cada termo vira prefixo entre aspas: "ins"* casa "Inter", sem sintaxe FTS solta.
+fn fts_query(query: &str) -> String {
+    query.split_whitespace().map(|term| format!("\"{}\"*", term.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ")
+}
+
 const FACE_COLS: &str = "f.id,f.file_id,f.face_index,f.family,f.subfamily,f.full_name,f.postscript_name,f.weight,f.width,f.italic,f.classification,f.is_variable,f.glyph_count,f.designer,f.foundry,f.version,f.license,f.embedding_flags,f.scripts,f.axes_json,f.features_json";
 
 fn face_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FontFace> {
@@ -284,8 +289,22 @@ impl Database {
         }).await
     }
 
+    /// Ids das faces que casam com a busca (nome, designer, foundry, PostScript, tags).
+    pub async fn search_face_ids(&self, query: String) -> Result<Vec<i64>> {
+        let fts_query = fts_query(&query);
+        if fts_query.is_empty() { return Ok(Vec::new()); }
+        let like = format!("%{}%", query.trim().replace('%', "").replace('_', ""));
+        self.with_connection(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT rowid FROM faces_fts WHERE faces_fts MATCH ?1
+                 UNION SELECT ft.face_id FROM face_tags ft JOIN tags t ON t.id = ft.tag_id WHERE t.name LIKE ?2")?;
+            let rows = stmt.query_map(params![fts_query, like], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
     pub async fn search_faces_fts(&self, query: String) -> Result<Vec<FontFace>> {
-        let fts_query = query.split_whitespace().map(|term| format!("\"{}\"*", term.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ");
+        let fts_query = fts_query(&query);
         if fts_query.is_empty() { return Ok(Vec::new()); }
         self.with_connection(move |conn| {
             let mut stmt = conn.prepare(&format!(
@@ -390,6 +409,15 @@ impl Database {
     }
 
     // Favoritos
+    pub async fn set_favorites(&self, face_ids: Vec<i64>, favorite: bool) -> Result<()> {
+        self.with_transaction(move |tx| {
+            let sql = if favorite { "INSERT OR IGNORE INTO favorites (face_id) VALUES (?)" } else { "DELETE FROM favorites WHERE face_id = ?" };
+            let mut stmt = tx.prepare(sql)?;
+            for id in face_ids { stmt.execute(params![id])?; }
+            Ok(())
+        }).await
+    }
+
     pub async fn toggle_favorite(&self, face_id: i64) -> Result<bool> {
         self.with_connection(move |conn| {
             let exists = match conn.query_row(

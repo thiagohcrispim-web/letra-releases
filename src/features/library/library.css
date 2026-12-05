@@ -1,0 +1,125 @@
+/* Biblioteca: lista, grade, pôster, filtros e painel lateral. Só tokens de tokens.css. */
+
+.lib { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+
+/* Barra de filtros */
+.lib-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+}
+.lib-filters__sep { width: 1px; height: 20px; background: var(--color-border); margin: 0 var(--space-1); }
+.lib-filters__range { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-fg-muted); }
+.lib-filters__range input { width: 96px; accent-color: var(--color-accent); }
+.lib-filters__spacer { flex: 1; }
+.lib-views { display: flex; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+.lib-views button {
+  display: grid; place-items: center; width: 32px; height: 28px; border: 0; background: transparent;
+  color: var(--color-fg-muted); cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast);
+}
+.lib-views button:hover { background: var(--color-bg-hover); color: var(--color-fg); }
+.lib-views button[aria-pressed='true'] { background: var(--color-accent-muted); color: var(--color-accent); }
+
+/* Barra de seleção (ações em lote) */
+.lib-selection {
+  display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
+  background: var(--color-accent-muted); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm);
+}
+.lib-selection select {
+  font: inherit; font-size: var(--text-sm); padding: 3px 6px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border); background: var(--color-bg-elevated); color: var(--color-fg);
+}
+
+/* Área rolável */
+.lib-scroll { flex: 1; overflow: auto; position: relative; outline: none; }
+.lib-canvas { position: relative; width: 100%; }
+
+/* Linha (lista e pôster) */
+.lib-row {
+  position: absolute; left: 0; width: 100%; display: flex; align-items: center; gap: var(--space-3);
+  padding: 0 var(--space-4); border-bottom: 1px solid var(--color-border); cursor: default;
+  transition: background var(--transition-fast);
+}
+.lib-row:hover { background: var(--color-bg-hover); }
+.lib-row[aria-selected='true'] { background: var(--color-bg-selected); }
+.lib-row--poster { align-items: stretch; flex-direction: column; justify-content: center; gap: var(--space-2); padding-block: var(--space-3); }
+.lib-row__meta { width: 220px; flex-shrink: 0; min-width: 0; }
+.lib-row--poster .lib-row__meta { width: auto; display: flex; align-items: center; gap: var(--space-3); }
+.lib-row__name { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; color: var(--color-fg); font-size: var(--text-base); min-width: 0; }
+.lib-row__name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-row__sub { font-size: var(--text-xs); color: var(--color-fg-muted); margin-top: 2px; display: flex; gap: var(--space-2); }
+.lib-row__active { color: var(--color-success); }
+.lib-row__preview { flex: 1; min-width: 0; overflow: hidden; }
+.lib-row__actions { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+
+/* Grade */
+.lib-grid-row { position: absolute; left: 0; width: 100%; display: grid; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
+.lib-card {
+  display: flex; flex-direction: column; justify-content: space-between; min-width: 0; height: 100%;
+  padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated); cursor: default; transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.lib-card:hover { border-color: var(--color-border-strong); }
+.lib-card[aria-selected='true'] { border-color: var(--color-accent); background: var(--color-bg-selected); }
+.lib-card__aa { flex: 1; display: grid; place-items: center; overflow: hidden; }
+.lib-card__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); }
+.lib-card__foot strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--color-fg); }
+
+/* Botões pequenos de ícone */
+.lib-icon {
+  display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--radius-md);
+  background: transparent; color: var(--color-fg-muted); cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast);
+}
+.lib-icon:hover { background: var(--color-bg-active); color: var(--color-fg); }
+.lib-icon[aria-pressed='true'] { color: var(--color-accent); }
+.lib-icon:disabled { opacity: 0.5; cursor: wait; }
+.lib-icon:focus-visible, .lib-views button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* Selo pequeno */
+.lib-badge {
+  display: inline-block; padding: 0 6px; border-radius: var(--radius-full); border: 1px solid var(--color-border);
+  font-size: 10px; line-height: 16px; font-weight: 600; color: var(--color-fg-muted); flex-shrink: 0;
+}
+.lib-badge--accent { border-color: var(--color-accent); color: var(--color-accent); }
+
+/* Estado vazio */
+.lib-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-8); text-align: center; color: var(--color-fg-muted); }
+.lib-empty h3 { font-size: var(--text-lg); color: var(--color-fg); margin: 0; }
+
+/* Painel lateral da família */
+.fam-panel { display: flex; flex-direction: column; height: 100%; }
+.fam-panel__head { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-4); border-bottom: 1px solid var(--color-border); }
+.fam-panel__head h2 { flex: 1; margin: 0; font-size: var(--text-lg); font-weight: 600; overflow-wrap: anywhere; }
+.fam-panel__body { flex: 1; overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-5); }
+.fam-panel__section h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-fg-subtle); }
+.fam-face { padding: var(--space-2) 0; border-bottom: 1px solid var(--color-border); }
+.fam-face__top { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.fam-face__top span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fam-face__preview { margin-top: var(--space-1); }
+.fam-info { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); font-size: var(--text-sm); margin: 0; }
+.fam-info dt { color: var(--color-fg-muted); }
+.fam-info dd { margin: 0; color: var(--color-fg); overflow-wrap: anywhere; }
+.fam-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.fam-tags input {
+  font: inherit; font-size: var(--text-sm); padding: 2px 8px; border-radius: var(--radius-full);
+  border: 1px dashed var(--color-border-strong); background: transparent; color: var(--color-fg); width: 110px;
+}
+
+/* Interruptor compacto de ativação */
+.act-switch {
+  position: relative; width: 30px; height: 18px; border-radius: var(--radius-full); border: 0; padding: 0; flex-shrink: 0;
+  background: var(--color-border-strong); cursor: pointer; transition: background var(--transition-fast);
+}
+.act-switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: white; box-shadow: var(--shadow-sm); transition: transform var(--transition-fast);
+}
+.act-switch[aria-checked='true'] { background: var(--color-accent); }
+.act-switch[aria-checked='true']::after { transform: translateX(12px); }
+.act-switch[data-partial='true'] { background: var(--color-accent-hover); opacity: 0.6; }
+.act-switch:disabled { cursor: wait; opacity: 0.6; }
+.act-switch:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-row, .lib-card, .act-switch, .act-switch::after { transition: none; }
+}

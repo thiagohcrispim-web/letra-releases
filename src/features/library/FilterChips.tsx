@@ -1,0 +1,77 @@
+import { Grid, List, Maximize2 } from 'lucide-react'
+import { Chip } from '@components'
+import { useStore } from '@lib/store'
+import { CLASSIFICATIONS, hasActiveFilters } from './filtering'
+
+const VIEWS = [
+  { mode: 'list', icon: List, label: 'Lista' },
+  { mode: 'grid', icon: Grid, label: 'Grade' },
+  { mode: 'poster', icon: Maximize2, label: 'Pôster' },
+] as const
+
+/** Chips de filtro + modo de visualização. Os chips alternam ao clicar. */
+export function FilterChips({ resultCount }: { resultCount: number }) {
+  const filters = useStore((s) => s.filters)
+  const setFilters = useStore((s) => s.setFilters)
+  const clearFilters = useStore((s) => s.clearFilters)
+  const viewMode = useStore((s) => s.viewMode)
+  const setViewMode = useStore((s) => s.setViewMode)
+
+  const toggleClass = (value: string) =>
+    setFilters({
+      classification: filters.classification.includes(value)
+        ? filters.classification.filter((c) => c !== value)
+        : [...filters.classification, value],
+    })
+
+  const chip = (label: string, on: boolean, onClick: () => void, title?: string) => (
+    <Chip key={label} size="sm" label={label} variant={on ? 'selected' : 'default'} aria-pressed={on} onClick={onClick} title={title} />
+  )
+
+  return (
+    <div className="lib-filters" role="toolbar" aria-label="Filtros da biblioteca">
+      {CLASSIFICATIONS.map((c) => chip(c.label, filters.classification.includes(c.value), () => toggleClass(c.value)))}
+      <span className="lib-filters__sep" aria-hidden="true" />
+      {chip('Variável', filters.variableOnly, () => setFilters({ variableOnly: !filters.variableOnly }))}
+      {chip('★ Favoritas', filters.favoritesOnly, () => setFilters({ favoritesOnly: !filters.favoritesOnly }))}
+      {chip('● Ativas', filters.activeOnly, () => setFilters({ activeOnly: !filters.activeOnly }))}
+      {chip('Acentos PT-BR', filters.ptBrOnly, () => setFilters({ ptBrOnly: !filters.ptBrOnly }), 'Só fontes com ÁÃÇÉÊÕ…')}
+      {chip('Itálico', filters.italic === true, () => setFilters({ italic: filters.italic === true ? null : true }))}
+      <span className="lib-filters__sep" aria-hidden="true" />
+      <label className="lib-filters__range">
+        Peso ≥ {filters.weightRange[0]}
+        <input
+          type="range" min={100} max={900} step={100} value={filters.weightRange[0]}
+          onChange={(e) => setFilters({ weightRange: [Number(e.target.value), filters.weightRange[1]] })}
+          aria-label="Peso mínimo"
+        />
+      </label>
+      <label className="lib-filters__range">
+        Largura
+        <select
+          value={`${filters.widthRange[0]}-${filters.widthRange[1]}`}
+          onChange={(e) => {
+            const [min, max] = e.target.value.split('-').map(Number)
+            setFilters({ widthRange: [min, max] })
+          }}
+          aria-label="Largura"
+        >
+          <option value="50-200">Todas</option>
+          <option value="50-87">Condensada</option>
+          <option value="100-100">Normal</option>
+          <option value="112-200">Expandida</option>
+        </select>
+      </label>
+      {hasActiveFilters(filters) && chip('Limpar', false, clearFilters)}
+      <span className="lib-filters__spacer" />
+      <span className="lib-filters__range" aria-live="polite">{resultCount.toLocaleString('pt-BR')} famílias</span>
+      <div className="lib-views" role="group" aria-label="Modo de visualização">
+        {VIEWS.map(({ mode, icon: Icon, label }) => (
+          <button key={mode} type="button" onClick={() => setViewMode(mode)} aria-pressed={viewMode === mode} aria-label={label} title={label}>
+            <Icon size={16} />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}

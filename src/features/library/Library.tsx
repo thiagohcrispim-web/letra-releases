@@ -1,316 +1,279 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useRef, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Search, ChevronRight, Eye, Grid, List, Maximize2 } from 'lucide-react'
-import { clsx } from 'clsx'
-import { Button, Chip, Toggle, Select } from '@components'
-import { useStore } from '@lib/store'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent } from 'react'
+import { Pin, Star, FolderPlus } from 'lucide-react'
+import { Button } from '@components'
+import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { FilterChips } from './FilterChips'
+import { PreviewText } from './PreviewText'
+import { filterFamilies, hasActiveFilters, representativeFace } from './filtering'
+import './library.css'
 
-const CLASSIFICATIONS = [
-  { value: 'serif', label: 'Serif' },
-  { value: 'sans', label: 'Sans' },
-  { value: 'script', label: 'Script' },
-  { value: 'display', label: 'Display' },
-  { value: 'mono', label: 'Mono' },
-  { value: 'handwriting', label: 'Manuscrita' },
-]
+const CARD_MIN = 220
+const GRID_ROW = 188
+
+/** Espera a pessoa parar de digitar antes de consultar o índice. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return v
+}
 
 export function Library() {
-  const navigate = useNavigate()
-  const {
-    families,
-    searchQuery,
-    setSearchQuery,
-    filters,
-    setFilters,
-    clearFilters,
-    viewMode,
-    setViewMode,
-  } = useStore()
-  const [adding, setAdding] = useState(false)
+  const families = useStore((s) => s.families)
+  const searchQuery = useStore((s) => s.searchQuery)
+  const filters = useStore((s) => s.filters)
+  const viewMode = useStore((s) => s.viewMode)
+  const previewText = useStore((s) => s.previewText)
+  const previewSize = useStore((s) => s.previewSize)
+  const activeFaceIds = useStore((s) => s.activeFaceIds)
+  const favoriteFaceIds = useStore((s) => s.favoriteFaceIds)
+  const selectedFamilies = useStore((s) => s.selectedFamilies)
 
-  const listRef = useRef<HTMLDivElement>(null)
-  const filteredFamilies = useMemo(() => {
-    let result = families
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase()
-      result = result.filter((f) => f.family.toLowerCase().includes(q))
-    }
-    if (filters.classification.length) {
-      result = result.filter((f) => f.faces.some((face) => filters.classification.includes(face.classification || '')))
-    }
-    if (filters.variableOnly) {
-      result = result.filter((f) => f.hasVariable)
-    }
-    if (filters.activeOnly) {
-      result = result.filter((f) => f.activeCount > 0)
-    }
-    if (filters.favoritesOnly) {
-      result = result.filter((f) => f.favoriteCount > 0)
-    }
-    return result
-  }, [families, searchQuery, filters])
+  // Busca no índice FTS (designer, foundry, PostScript, tags). O nome da família é filtrado aqui mesmo.
+  const query = useDebounced(searchQuery.trim(), 120)
+  const [ftsIds, setFtsIds] = useState<Set<number> | null>(null)
+  useEffect(() => {
+    if (!query) { setFtsIds(null); return }
+    let alive = true
+    invokeSafe<number[]>(COMMANDS.search_face_ids, { query })
+      .then((ids) => alive && setFtsIds(new Set(ids)))
+      .catch(() => alive && setFtsIds(new Set()))
+    return () => { alive = false }
+  }, [query])
 
-  const rowHeight = viewMode === 'list' ? 56 : viewMode === 'grid' ? 104 : 168
-  const rowVirtualizer = useVirtualizer({ count: filteredFamilies.length, getScrollElement: () => listRef.current, estimateSize: () => rowHeight, overscan: 10 })
-  const addFolder = async () => {
-    if (adding) return
-    setAdding(true)
-    try {
-      const path = await invokeSafe<string | null>(COMMANDS.open_folder_dialog)
-      if (path) await invokeSafe(COMMANDS.add_folder, { path, watch: true })
-    } finally { setAdding(false) }
+  const filtered = useMemo(
+    () => filterFamilies(families, { query: searchQuery, ftsIds, filters, activeIds: activeFaceIds, favoriteIds: favoriteFaceIds }),
+    [families, searchQuery, ftsIds, filters, activeFaceIds, favoriteFaceIds]
+  )
+  const order = useMemo(() => filtered.map((f) => f.family), [filtered])
+  const selectedSet = useMemo(() => new Set(selectedFamilies), [selectedFamilies])
+
+  // Largura do contêiner define quantas colunas a grade tem (o contêiner só existe com resultados).
+  const isEmpty = filtered.length === 0
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(800)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [isEmpty])
+
+  const columns = viewMode === 'grid' ? Math.max(1, Math.floor((width - 32) / CARD_MIN)) : 1
+  const rowCount = Math.ceil(filtered.length / columns)
+  const posterHeight = Math.round(Math.min(previewSize, 300) * 1.3 + 64)
+  const rowHeight = viewMode === 'list' ? 64 : viewMode === 'grid' ? GRID_ROW : posterHeight
+
+  const virtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight,
+    overscan: viewMode === 'list' ? 12 : 4,
+  })
+  // A altura muda com o modo e com o tamanho da prévia.
+  useEffect(() => { virtualizer.measure() }, [rowHeight, columns, virtualizer])
+
+  const { selectFamily, setPanelFamily, setFacesActive, setFavorites } = useStore.getState()
+
+  const onItemClick = (family: string, e: MouseEvent) => {
+    const mode = e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : 'single'
+    selectFamily(family, mode, order)
+    if (mode === 'single') setPanelFamily(family)
   }
 
-  const hasActiveFilters = filters.classification.length > 0 || filters.variableOnly || filters.activeOnly || filters.favoritesOnly
+  const selectedFaceIds = () =>
+    filtered.filter((f) => selectedSet.has(f.family)).flatMap((f) => f.faces.map((face) => face.id))
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!selectedFamilies.length || (e.target as HTMLElement).closest('input, select, textarea')) return
+    if (e.key === ' ') {
+      // Espaço: ativa as selecionadas; se todas já estão ativas, desativa.
+      e.preventDefault()
+      const ids = selectedFaceIds()
+      setFacesActive(ids, !ids.every((id) => activeFaceIds.has(id)))
+    } else if (e.key === 'Escape') {
+      useStore.setState({ selectedFamilies: [] })
+    }
+  }
+
+  const addFolder = async () => {
+    const path = await invokeSafe<string | null>(COMMANDS.open_folder_dialog)
+    if (path) await invokeSafe(COMMANDS.add_folder, { path, watch: true })
+  }
+
+  const filtering = Boolean(searchQuery.trim()) || hasActiveFilters(filters)
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Toolbar */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-bg-elevated/50 sticky top-[56px] z-10">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" size={18} aria-hidden="true" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filtrar famílias…"
-            className="w-full pl-10 pr-4 py-2 bg-bg border border-border rounded-lg text-sm transition-fast focus:border-accent focus:ring-2 focus:ring-accent-muted"
-            aria-label="Filtrar famílias"
-          />
+    <div className="lib">
+      <FilterChips resultCount={filtered.length} />
+
+      {selectedFamilies.length > 1 && (
+        <SelectionBar
+          count={selectedFamilies.length}
+          onActivate={(active) => setFacesActive(selectedFaceIds(), active)}
+          onFavorite={() => setFavorites(selectedFaceIds(), true).catch(console.error)}
+          onClear={() => useStore.setState({ selectedFamilies: [] })}
+        />
+      )}
+
+      {filtered.length === 0 ? (
+        <div className="lib-empty">
+          <h3>{families.length === 0 ? 'Nenhuma fonte ainda' : 'Nada encontrado'}</h3>
+          <p>{families.length === 0 ? 'Adicione uma pasta de fontes para começar. A indexação roda em segundo plano.' : 'Tente outra busca ou limpe os filtros.'}</p>
+          {families.length === 0 && <Button variant="primary" leftIcon={<FolderPlus size={16} />} onClick={() => addFolder().catch(console.error)}>Adicionar pasta</Button>}
+          {families.length > 0 && filtering && <Button variant="ghost" onClick={() => { useStore.getState().clearFilters(); useStore.getState().setSearchQuery('') }}>Limpar busca e filtros</Button>}
         </div>
-
-        <div className="flex items-center gap-2">
-          <Select
-            placeholder="Classificação"
-            options={CLASSIFICATIONS}
-            value={filters.classification.join(',')}
-            onChange={(e) => setFilters({ classification: e.target.value ? e.target.value.split(',') : [] })}
-            className="w-40"
-          />
-
-          <Toggle
-            checked={filters.variableOnly}
-            onChange={(checked) => setFilters({ variableOnly: checked })}
-            label="Variável"
-            size="sm"
-          />
-
-          <Toggle
-            checked={filters.activeOnly}
-            onChange={(checked) => setFilters({ activeOnly: checked })}
-            label="Ativas"
-            size="sm"
-          />
-
-          <Toggle
-            checked={filters.favoritesOnly}
-            onChange={(checked) => setFilters({ favoritesOnly: checked })}
-            label="★"
-            size="sm"
-            aria-label="Apenas favoritas"
-          />
-
-          {hasActiveFilters && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Limpar filtros
-            </Button>
-          )}
-
-          <div className="w-px h-6 bg-border mx-1" aria-hidden="true" />
-
-          <div className="flex rounded-md bg-bg border border-border" role="group" aria-label="Modo de visualização">
-            {[
-              { mode: 'list' as const, icon: List, label: 'Lista' },
-              { mode: 'grid' as const, icon: Grid, label: 'Grade' },
-              { mode: 'poster' as const, icon: Maximize2, label: 'Pôster' },
-            ].map(({ mode, icon: Icon, label }) => (
-              <button
-                key={mode}
-                onClick={() => setViewMode(mode)}
-                className={clsx(
-                  'p-2 rounded-md transition-fast',
-                  viewMode === mode ? 'bg-accent-muted text-accent' : 'text-muted hover:text-fg hover:bg-bg-hover'
-                )}
-                aria-pressed={viewMode === mode}
-                aria-label={label}
-              >
-                <Icon size={18} />
-              </button>
-            ))}
+      ) : (
+        <div ref={scrollRef} className="lib-scroll" tabIndex={0} onKeyDown={onKeyDown}
+          role={viewMode === 'grid' ? 'grid' : 'listbox'} aria-multiselectable="true" aria-label="Famílias de fontes">
+          <div className="lib-canvas" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((row) => {
+              const style = { top: 0, height: row.size, transform: `translateY(${row.start}px)` }
+              if (viewMode === 'grid') {
+                const items = filtered.slice(row.index * columns, row.index * columns + columns)
+                return (
+                  <div key={row.key} className="lib-grid-row" role="row" style={{ ...style, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+                    {items.map((family) => (
+                      <FamilyCard key={family.family} family={family} selected={selectedSet.has(family.family)}
+                        onClick={(e) => onItemClick(family.family, e)} />
+                    ))}
+                  </div>
+                )
+              }
+              const family = filtered[row.index]
+              return (
+                <FamilyRow key={family.family} family={family} poster={viewMode === 'poster'} style={style}
+                  text={previewText} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
+                  selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)} />
+              )
+            })}
           </div>
-        </div>
-      </div>
-
-      {/* Lista Virtualizada */}
-      <div
-        ref={listRef}
-        className="flex-1 overflow-auto"
-        role="list"
-        aria-label="Famílias de fontes"
-      >
-        <div style={{ height: rowVirtualizer.getTotalSize() }}>
-          {rowVirtualizer.getVirtualItems().map((virtualRow) => (
-            <FamilyRow
-              key={filteredFamilies[virtualRow.index].family}
-              family={filteredFamilies[virtualRow.index]}
-              viewMode={viewMode}
-              onPreview={() => navigate('/preview')}
-              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: `${virtualRow.size}px`, transform: `translateY(${virtualRow.start}px)` }}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Estado vazio */}
-      {filteredFamilies.length === 0 && (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
-          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-subtle mb-4" aria-hidden="true">
-            <path d="M4 7V4h16v3" />
-            <path d="M9 20h6" />
-            <path d="M12 4v16" />
-            <path d="M8 12h8" />
-          </svg>
-          <h3 className="text-lg font-medium text-fg mb-1">Nenhuma fonte encontrada</h3>
-          <p className="text-sm text-muted mb-4">
-            {searchQuery || hasActiveFilters ? 'Tente ajustar sua busca ou filtros' : 'Arraste uma pasta de fontes aqui para começar'}
-          </p>
-          {(!searchQuery && !hasActiveFilters) && (
-            <Button variant="primary" onClick={addFolder} disabled={adding}>{adding ? 'Adicionando…' : 'Adicionar pasta'}</Button>
-          )}
         </div>
       )}
     </div>
   )
 }
 
-interface FamilyRowProps {
-  family: ReturnType<typeof useStore.getState>['families'][0]
-  viewMode: 'list' | 'grid' | 'poster'
-  onPreview: () => void
-  style: React.CSSProperties
+function SelectionBar({ count, onActivate, onFavorite, onClear }: {
+  count: number; onActivate: (active: boolean) => void; onFavorite: () => void; onClear: () => void
+}) {
+  return (
+    <div className="lib-selection" role="region" aria-label="Ações em lote">
+      <strong>{count} famílias selecionadas</strong>
+      <Button size="sm" variant="primary" onClick={() => onActivate(true)}>Ativar</Button>
+      <Button size="sm" variant="secondary" onClick={() => onActivate(false)}>Desativar</Button>
+      <Button size="sm" variant="ghost" leftIcon={<Star size={14} />} onClick={onFavorite}>Favoritar</Button>
+      <Button size="sm" variant="ghost" onClick={onClear}>Limpar seleção</Button>
+    </div>
+  )
 }
 
-function FamilyRow({ family, viewMode, onPreview, style }: FamilyRowProps) {
-  const {
-    activeFaceIds,
-    pinnedFaceIds,
-    favoriteFaceIds,
-    toggleFavorite,
-    activating,
-    selectedFaceIds,
-    toggleFaceSelection,
-    toggleCompare,
-    compareFaceIds,
-    setPosterMode,
-  } = useStore()
-  const toggleFamilyActivation = async () => {
-    const isFullyActive = family.faces.every((face) => activeFaceIds.has(face.id))
-    try {
-      await invokeSafe(isFullyActive ? COMMANDS.deactivate_family : COMMANDS.activate_family, {
-        faceIds: family.faces.map((face) => face.id),
-      })
-    } finally {
-      // Mesmo com falha parcial, mostrar o estado confirmado pelo núcleo.
-      useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
-    }
+/** Estado de ativação/fixação/favorito de uma família, lido do store. */
+function useFamilyState(family: FamilyGroup) {
+  const activeFaceIds = useStore((s) => s.activeFaceIds)
+  const pinnedFaceIds = useStore((s) => s.pinnedFaceIds)
+  const favoriteFaceIds = useStore((s) => s.favoriteFaceIds)
+  const activating = useStore((s) => s.activating)
+  const ids = family.faces.map((f) => f.id)
+  const activeCount = ids.filter((id) => activeFaceIds.has(id)).length
+  return {
+    ids,
+    activeCount,
+    allActive: activeCount === ids.length,
+    pinned: ids.some((id) => pinnedFaceIds.has(id)),
+    favorite: ids.some((id) => favoriteFaceIds.has(id)),
+    busy: ids.some((id) => activating.has(id)),
   }
+}
 
-  const isActive = family.activeCount > 0 && family.activeCount === family.faceCount
-  const isPartiallyActive = family.activeCount > 0 && family.activeCount < family.faceCount
-  const isPinned = family.faces.some((f) => pinnedFaceIds.has(f.id))
-  const isFavorite = family.faces.some((f) => favoriteFaceIds.has(f.id))
-  const isSelected = family.faces.some((f) => selectedFaceIds.includes(f.id))
-  const isActivating = family.faces.some((f) => activating.has(f.id))
-
+function ActivationSwitch({ family }: { family: FamilyGroup }) {
+  const st = useFamilyState(family)
   return (
-    <div
-      style={style}
-      className={clsx(
-        'flex gap-3 px-4 py-2 border-b border-border/50',
-        viewMode === 'list' ? 'items-center' : 'items-start',
-        viewMode === 'poster' && 'bg-bg-elevated/30',
-        'hover:bg-bg-hover transition-fast',
-        isSelected && 'bg-accent-muted/50'
-      )}
-      role="listitem"
-    >
-      <input
-        type="checkbox"
-        checked={isSelected}
-        onChange={() => toggleFaceSelection(family.faces[0].id)}
-        className="w-4 h-4 accent-accent"
-        aria-label={`Selecionar família ${family.family}`}
-      />
+    <button type="button" className="act-switch" role="switch" aria-checked={st.allActive}
+      data-partial={st.activeCount > 0 && !st.allActive} disabled={st.busy}
+      aria-label={st.allActive ? `Desativar ${family.family}` : `Ativar ${family.family}`}
+      onClick={(e) => { e.stopPropagation(); useStore.getState().setFacesActive(st.ids, !st.allActive) }} />
+  )
+}
 
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 truncate">
-          <span className="font-medium text-fg truncate">{family.family}</span>
-          {family.hasVariable && <Chip variant="accent" size="sm" label="VAR" />}
-          {family.formats.map((fmt) => (
-            <Chip key={fmt} variant="outline" size="sm" label={fmt} />
-          ))}
-        </div>
-        <div className="flex items-center gap-3 text-sm text-muted mt-0.5">
-          <span>{family.faceCount} estilos</span>
-          {family.activeCount > 0 && (
-            <span className="flex items-center gap-1 text-success">
-              <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
-              {family.activeCount} ativas
-            </span>
-          )}
-        </div>
+function FavoriteButton({ family }: { family: FamilyGroup }) {
+  const st = useFamilyState(family)
+  return (
+    <button type="button" className="lib-icon" aria-pressed={st.favorite}
+      aria-label={st.favorite ? `Remover ${family.family} dos favoritos` : `Favoritar ${family.family}`}
+      onClick={(e) => { e.stopPropagation(); useStore.getState().setFavorites(st.ids, !st.favorite).catch(console.error) }}>
+      <Star size={16} fill={st.favorite ? 'currentColor' : 'none'} />
+    </button>
+  )
+}
+
+interface RowProps {
+  family: FamilyGroup
+  poster: boolean
+  style: React.CSSProperties
+  text: string
+  size: number
+  selected: boolean
+  onClick: (e: MouseEvent) => void
+}
+
+function FamilyRow({ family, poster, style, text, size, selected, onClick }: RowProps) {
+  const st = useFamilyState(family)
+  const rep = representativeFace(family)
+  const meta = (
+    <div className="lib-row__meta">
+      <div className="lib-row__name">
+        <span>{family.family}</span>
+        {family.hasVariable && <span className="lib-badge lib-badge--accent">VAR</span>}
+        {family.formats.map((fmt) => <span key={fmt} className="lib-badge">{fmt}</span>)}
+        {st.pinned && <Pin size={12} aria-label="Fixada" style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
       </div>
+      <div className="lib-row__sub">
+        <span>{family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}</span>
+        {st.activeCount > 0 && <span className="lib-row__active">● {st.activeCount} {st.activeCount === 1 ? 'ativa' : 'ativas'}</span>}
+      </div>
+    </div>
+  )
+  return (
+    <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}>
+      {poster ? (
+        <>
+          <div className="lib-row__meta">
+            <ActivationSwitch family={family} />
+            {meta}
+            <span style={{ flex: 1 }} />
+            <FavoriteButton family={family} />
+          </div>
+          <div className="lib-row__preview"><PreviewText faceId={rep.id} text={text} size={size} /></div>
+        </>
+      ) : (
+        <>
+          <ActivationSwitch family={family} />
+          {meta}
+          <div className="lib-row__preview"><PreviewText faceId={rep.id} text={text} size={size} /></div>
+          <div className="lib-row__actions"><FavoriteButton family={family} /></div>
+        </>
+      )}
+    </div>
+  )
+}
 
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={onPreview} aria-label={`Abrir prévia de ${family.family}`}>
-          <Eye size={16} />
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => { toggleCompare(family.faces[0].id); onPreview() }} aria-label={`Comparar ${family.family}`} aria-pressed={compareFaceIds.includes(family.faces[0].id)}>
-          <ChevronRight size={16} />
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => { setPosterMode(family.faces[0].id); onPreview() }} aria-label={`Abrir pôster de ${family.family}`}>
-          <Maximize2 size={16} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => toggleFavorite(family.faces[0].id).catch(console.error)}
-          aria-label={isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
-          aria-pressed={isFavorite}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2} aria-hidden="true">
-            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-          </svg>
-        </Button>
-
-        <Button
-          variant={isActive || isPartiallyActive ? 'primary' : 'ghost'}
-          size="sm"
-          onClick={() => toggleFamilyActivation().catch(console.error)}
-          disabled={isActivating}
-          aria-label={isActive ? 'Desativar família' : 'Ativar família'}
-          aria-pressed={isActive || isPartiallyActive}
-        >
-          {isActivating ? (
-            <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" fill="none" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-            </svg>
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-            </svg>
-          )}
-        </Button>
-
-        {isPinned && (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent" aria-label="Fixada">
-  <title>Fixada - ativa ao iniciar</title>
-            <path d="M12 17v5M9 12h6M9 12a9 9 0 0 1 6 0M12 23a10 10 0 1 0 0-20 10 10 0 0 0 0 20z" />
-          </svg>
-        )}
+function FamilyCard({ family, selected, onClick }: { family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void }) {
+  const rep = representativeFace(family)
+  return (
+    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick}>
+      <div className="lib-card__aa"><PreviewText faceId={rep.id} text="Aa" size={64} /></div>
+      <div className="lib-card__foot">
+        <strong title={family.family}>{family.family}</strong>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <FavoriteButton family={family} />
+          <ActivationSwitch family={family} />
+        </span>
       </div>
     </div>
   )
