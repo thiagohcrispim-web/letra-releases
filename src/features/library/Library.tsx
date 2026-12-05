@@ -1,4 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useNavigate } from 'react-router-dom'
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
 import { Pin, Star, FolderPlus, X } from 'lucide-react'
 import { Button } from '@components'
@@ -98,6 +99,7 @@ export function Library() {
     if (mode === 'single') setPanelFamily(family)
   }
 
+  const navigate = useNavigate()
   const selectedFaceIds = () =>
     filtered.filter((f) => selectedSet.has(f.family)).flatMap((f) => f.faces.map((face) => face.id))
 
@@ -106,6 +108,19 @@ export function Library() {
     const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
     e.dataTransfer.setData('application/x-letra-faces', JSON.stringify(ids))
     e.dataTransfer.effectAllowed = 'copy'
+  }
+
+  // Clique direito: menu com "Converter para…" (a família, ou a seleção se ela fizer parte).
+  const [menu, setMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null)
+  const openMenu = (family: FamilyGroup, e: MouseEvent) => {
+    e.preventDefault()
+    const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
+    setMenu({ x: e.clientX, y: e.clientY, ids })
+  }
+  const sendToConverter = (ids: number[]) => {
+    useStore.setState({ converterFaceIds: ids })
+    setMenu(null)
+    navigate('/converter')
   }
 
   const addToCollection = async (collectionId: number) => {
@@ -140,6 +155,17 @@ export function Library() {
 
   return (
     <div className="lib">
+      {menu && (
+        <div className="lib-menu-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }}>
+          <div className="lib-menu" role="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+            <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
+              Converter para… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
+            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
+          </div>
+        </div>
+      )}
       <FilterChips resultCount={filtered.length} />
 
       {(activeCollection || activeSmart) && (
@@ -183,7 +209,7 @@ export function Library() {
                   <div key={row.key} className="lib-grid-row" role="row" style={{ ...style, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
                     {items.map((family) => (
                       <FamilyCard key={family.family} family={family} selected={selectedSet.has(family.family)}
-                        onClick={(e) => onItemClick(family.family, e)} onDragStart={(e) => onDragStart(family, e)} />
+                        onClick={(e) => onItemClick(family.family, e)} onDragStart={(e) => onDragStart(family, e)} onContextMenu={(e) => openMenu(family, e)} />
                     ))}
                   </div>
                 )
@@ -193,7 +219,7 @@ export function Library() {
                 <FamilyRow key={family.family} family={family} poster={viewMode === 'poster'} style={style}
                   text={previewText} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
                   selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)}
-                  onDragStart={(e) => onDragStart(family, e)} />
+                  onDragStart={(e) => onDragStart(family, e)} onContextMenu={(e) => openMenu(family, e)} />
               )
             })}
           </div>
@@ -276,9 +302,10 @@ interface RowProps {
   selected: boolean
   onClick: (e: MouseEvent) => void
   onDragStart: (e: DragEvent) => void
+  onContextMenu: (e: MouseEvent) => void
 }
 
-function FamilyRow({ family, poster, style, text, size, selected, onClick, onDragStart }: RowProps) {
+function FamilyRow({ family, poster, style, text, size, selected, onClick, onDragStart, onContextMenu }: RowProps) {
   const st = useFamilyState(family)
   const rep = representativeFace(family)
   const meta = (
@@ -297,7 +324,7 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick, onDra
   )
   return (
     <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}
-      draggable onDragStart={onDragStart}>
+      draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
       {poster ? (
         <>
           <div className="lib-row__meta">
@@ -320,12 +347,12 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick, onDra
   )
 }
 
-function FamilyCard({ family, selected, onClick, onDragStart }: {
-  family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void; onDragStart: (e: DragEvent) => void
+function FamilyCard({ family, selected, onClick, onDragStart, onContextMenu }: {
+  family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void; onDragStart: (e: DragEvent) => void; onContextMenu: (e: MouseEvent) => void
 }) {
   const rep = representativeFace(family)
   return (
-    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart}>
+    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
       <div className="lib-card__aa"><PreviewText faceId={rep.id} text="Aa" size={64} /></div>
       <div className="lib-card__foot">
         <strong title={family.family}>{family.family}</strong>

@@ -211,8 +211,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::clipboard_svg,
             // Converter / Sidecar
             commands::convert_fonts,
-            commands::get_conversion_status,
-            commands::generate_web_kit,
+            commands::cancel_conversion,
             // Online
             // DaFont
             commands::open_dafont_window,

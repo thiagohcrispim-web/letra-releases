@@ -142,6 +142,8 @@ interface AppState {
   viewMode: 'list' | 'grid' | 'poster'
   /** Filtro "suporta meu texto": faces com todos os caracteres da prévia (null = desligado). */
   supportsTextIds: Set<number> | null
+  /** Faces enviadas para o Conversor (clique direito → Converter para…). */
+  converterFaceIds: number[]
 
   // Activation
   activeFaceIds: Set<number>
@@ -290,6 +292,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   smartCollections: [],
   faceTags: new Map(),
   supportsTextIds: null,
+  converterFaceIds: [],
   indexing: null,
   adobeHint: null,
   viewMode: 'list',

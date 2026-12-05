@@ -12,8 +12,10 @@ use tracing::{error, info};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversionJob {
     pub id: String,
-    pub input_files: Vec<PathBuf>,
-    pub output_dir: PathBuf,
+    /// (caminho, índice da face dentro de .ttc)
+    pub items: Vec<ConversionItem>,
+    /// None = ao lado de cada original, na subpasta "Letra Convertidas".
+    pub output_dir: Option<PathBuf>,
     pub formats: Vec<String>,
     pub subset: Option<String>,
     pub custom_chars: Option<String>,
@@ -21,10 +23,26 @@ pub struct ConversionJob {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionItem { pub path: PathBuf, pub index: i64 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionProgress { pub done: usize, pub total: usize, pub file: String }
+
+/// Conversões em andamento: cancelar = derrubar o processo do sidecar.
+static CANCELS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub fn cancel_conversion(job_id: &str) -> bool {
+    CANCELS.lock().unwrap().remove(job_id).map(|tx| tx.send(()).is_ok()).unwrap_or(false)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversionResult {
     pub job_id: String,
     pub results: Vec<FileResult>,
     pub errors: Vec<String>,
+    #[serde(default)]
+    pub kits: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,28 +132,48 @@ impl SidecarManager {
             .context("Falha ao executar sidecar")
     }
 
-    pub async fn convert_fonts(&self, job: ConversionJob) -> Result<ConversionResult> {
-        info!(
-            "Iniciando conversão job={} arquivos={}",
-            job.id,
-            job.input_files.len()
-        );
-
-        let input_json = serde_json::to_string(&job)?;
-
-        let output = self.execute("convert", input_json).await?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            error!("Sidecar erro: {}", stderr);
-            anyhow::bail!("Conversão falhou: {}", stderr);
+    /// Converte em lote. O sidecar escreve "PROGRESS {json}" no stderr a cada arquivo.
+    pub async fn convert_fonts(&self, job: ConversionJob, on_progress: impl Fn(ConversionProgress) + Send + 'static) -> Result<ConversionResult> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+        info!("Conversão job={} arquivos={}", job.id, job.items.len());
+        let mut cmd = Command::new(&self.sidecar_path);
+        cmd.creation_flags(0x08000000);
+        cmd.kill_on_drop(true);
+        let mut child = cmd.args(["convert", "--input", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().context("Falha ao iniciar sidecar")?;
+        let mut stdin = child.stdin.take().context("Entrada do sidecar indisponível")?;
+        stdin.write_all(serde_json::to_string(&job)?.as_bytes()).await?;
+        drop(stdin);
+        let mut stdout = child.stdout.take().context("Saída do sidecar indisponível")?;
+        let stderr = child.stderr.take().context("Erros do sidecar indisponíveis")?;
+        // Lê os dois fluxos ao mesmo tempo: um pipe cheio travaria o processo.
+        let out_task = tokio::spawn(async move { let mut buf = Vec::new(); stdout.read_to_end(&mut buf).await.map(|_| buf) });
+        let err_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            let mut log = String::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match line.strip_prefix("PROGRESS ").and_then(|j| serde_json::from_str::<ConversionProgress>(j).ok()) {
+                    Some(p) => on_progress(p),
+                    None => { log.push_str(&line); log.push('\n'); }
+                }
+            }
+            log
+        });
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        CANCELS.lock().unwrap().insert(job.id.clone(), tx);
+        let status = tokio::select! {
+            s = child.wait() => s,
+            _ = rx => { let _ = child.kill().await; CANCELS.lock().unwrap().remove(&job.id); anyhow::bail!("Conversão cancelada") }
+        };
+        CANCELS.lock().unwrap().remove(&job.id);
+        let status = status.context("Falha ao executar sidecar")?;
+        let stdout = out_task.await??;
+        let log = err_task.await.unwrap_or_default();
+        if !status.success() {
+            error!("Sidecar erro: {}", log);
+            anyhow::bail!("Conversão falhou: {}", log.trim());
         }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let result: ConversionResult =
-            serde_json::from_str(&stdout).context("Falha ao parsear resultado do sidecar")?;
-
-        Ok(result)
+        serde_json::from_slice(&stdout).context("Falha ao ler o resultado do sidecar")
     }
 
     pub async fn build_edited_font(&self, build: GlyphProjectBuild) -> Result<PathBuf> {
@@ -167,32 +205,6 @@ impl SidecarManager {
         if !output.status.success() { anyhow::bail!("Leitura dos glifos falhou: {}", String::from_utf8_lossy(&output.stderr)); }
         Ok(serde_json::from_slice(&output.stdout)?)
     }
-
-    pub async fn generate_web_kit(
-        &self,
-        fonts: Vec<PathBuf>,
-        output_dir: PathBuf,
-        subset: Option<String>,
-    ) -> Result<()> {
-        info!("Gerando web kit para {} fontes", fonts.len());
-
-        let input = serde_json::json!({
-            "fonts": fonts,
-            "output_dir": output_dir,
-            "subset": subset,
-        });
-
-        let output = self
-            .execute("web-kit", serde_json::to_string(&input)?)
-            .await?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Web kit falhou: {}", stderr);
-        }
-
-        Ok(())
-    }
 }
 
 impl Default for SidecarManager {
@@ -217,16 +229,17 @@ mod tests {
         let result = manager
             .convert_fonts(ConversionJob {
                 id: "bridge".into(),
-                input_files: vec![source],
-                output_dir: output,
+                items: vec![ConversionItem { path: source, index: 0 }],
+                output_dir: Some(output),
                 formats: vec!["woff2".into()],
                 subset: None,
                 custom_chars: Some("AÇ".repeat(20000)),
                 web_kit: true,
-            })
+            }, |_| {})
             .await?;
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.results.len(), 2); // woff2 + woff do kit web
+        assert_eq!(result.kits.len(), 1);
         assert!(result.results[0].success);
         assert!(result.results[0].output.is_file());
         Ok(())

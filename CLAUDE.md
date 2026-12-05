@@ -102,7 +102,9 @@ npm run lint                                      # 0 erros esperados
   unificada Ctrl+Shift+F, filtro de licença). Pendente: teste com o DaFont real e meta de 3 s.
 - Fase 7 — feita (Studio: copiar/colar SVG com guias, exportar/importar SVG, gerar fonte, ativar para
   testar, editor paper.js). Pendente: teste real Illustrator → Photoshop.
-- Fases 8–9 — só esqueleto. Próxima: Fase 8.
+- Fase 8 — feita (conversor em lote TTF/OTF/WOFF/WOFF2/SVG com troca real de contornos, subset, kit web,
+  menu de contexto na Biblioteca, progresso e cancelar). Pendente: abrir o kit no navegador em uso real.
+- Fase 9 — só esqueleto. Próxima: Fase 9.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

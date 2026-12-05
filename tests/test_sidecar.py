@@ -28,6 +28,8 @@ class SidecarTests(unittest.TestCase):
     def convert(self, **changes):
         payload = dict(id='teste', input_files=[str(self.source)], output_dir=str(self.root/'saída'), formats=['woff', 'woff2', 'ttf'])
         payload.update(changes)
+        if payload.get('output_dir') is None:
+            payload.pop('output_dir')
         result = self.run_command('convert', payload)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -41,23 +43,50 @@ class SidecarTests(unittest.TestCase):
     def test_roundtrip_subset_and_original(self):
         result = self.convert(custom_chars='AÇ', web_kit=True)
         self.assertEqual(result['errors'], [])
+        # woff, woff2, ttf + nada a mais (woff/woff2 do kit já estão na lista)
         self.assertEqual(len(result['results']), 3)
         for item in result['results']:
             with TTFont(item['output']) as font:
                 self.assertEqual(set(font.getBestCmap()), {65, 199})
         self.assertTrue((self.root/'saída/fonts.css').exists())
+        self.assertTrue((self.root/'saída/index.html').exists())
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.digest)
 
-    def test_original_and_existing_output_are_protected(self):
-        result = self.convert(output_dir=str(self.root), formats=['ttf'])
-        self.assertTrue(result['errors'])
+    def test_never_overwrites(self):
+        # Saída ao lado do original: vai para "Letra Convertidas", o original fica intacto.
+        beside = self.convert(output_dir=None, formats=['ttf'])
+        self.assertEqual(beside['errors'], [])
+        self.assertEqual(Path(beside['results'][0]['output']).parent.name, 'Letra Convertidas')
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.digest)
-        first = self.convert(formats=['woff2'])
-        output = Path(first['results'][0]['output'])
-        before = output.read_bytes()
-        self.assertTrue(self.convert(formats=['woff2'])['errors'])
-        self.assertEqual(output.read_bytes(), before)
+        first = Path(self.convert(formats=['woff2'])['results'][0]['output'])
+        before = first.read_bytes()
+        second = Path(self.convert(formats=['woff2'])['results'][0]['output'])
+        self.assertNotEqual(first, second)
+        self.assertTrue(second.name.endswith('-1.woff2'))
+        self.assertEqual(first.read_bytes(), before)
         self.assertFalse(list(self.root.rglob('*.tmp')))
+
+    def test_ttf_otf_roundtrip_converts_outlines(self):
+        otf = Path(self.convert(formats=['otf'])['results'][0]['output'])
+        with TTFont(otf) as font:
+            self.assertIn('CFF ', font)
+            self.assertNotIn('glyf', font)
+        result = self.run_command('convert', dict(id='t', items=[dict(path=str(otf))], output_dir=str(self.root/'volta'), formats=['ttf']))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ttf = Path(json.loads(result.stdout)['results'][0]['output'])
+        with TTFont(ttf) as font, TTFont(self.source) as original:
+            self.assertIn('glyf', font)
+            name = font.getBestCmap()[65]
+            from fontTools.pens.boundsPen import BoundsPen
+            a, b = BoundsPen(font.getGlyphSet()), BoundsPen(original.getGlyphSet())
+            font.getGlyphSet()[name].draw(a); original.getGlyphSet()[original.getBestCmap()[65]].draw(b)
+            self.assertEqual(a.bounds, b.bounds)
+
+    def test_progress_lines(self):
+        payload = dict(id='p', items=[dict(path=str(self.source))], output_dir=str(self.root/'saída'), formats=['woff2', 'woff'])
+        result = self.run_command('convert', payload)
+        lines = [l for l in result.stderr.splitlines() if l.startswith('PROGRESS ')]
+        self.assertEqual(json.loads(lines[-1][9:])['done'], 2)
 
     def test_invalid_json_and_corrupt_font(self):
         invalid = subprocess.run(COMMAND+['convert', '--input', '{'], capture_output=True, timeout=45)
@@ -66,11 +95,6 @@ class SidecarTests(unittest.TestCase):
         result = self.convert()
         self.assertTrue(result['errors'])
         self.assertFalse(result['results'][0]['success'])
-
-    def test_unimplemented_conversion_reports_error(self):
-        result = self.convert(formats=['otf'])
-        self.assertTrue(result['errors'])
-        self.assertFalse(list(self.root.rglob('*.otf')))
 
     def test_latin_includes_u00ff_and_webkit(self):
         result = self.convert(formats=['woff2'], subset='latin')

@@ -509,27 +509,33 @@ pub async fn clipboard_svg() -> Result<Option<String>, String> {
 }
 
 // Converter / Sidecar
+/// Conversão em lote, em segundo plano. Emite `conversion-progress` {jobId, done, total, file}.
 #[command]
-pub async fn convert_fonts(state: State<'_, AppState>, face_ids: Vec<i64>, formats: Vec<String>, subset: Option<String>, custom_chars: Option<String>, output_dir: Option<String>) -> Result<crate::sidecar::ConversionResult, String> {
-    if face_ids.is_empty() || formats.is_empty() { return Err("Selecione fontes e formatos".into()); }
-    let mut files = Vec::new();
-    for id in face_ids { files.push(std::path::PathBuf::from(state.activation.get_face_path(&state.db, id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?)); }
-    let output_dir = output_dir.filter(|p| !p.is_empty()).map(std::path::PathBuf::from).unwrap_or(files[0].parent().ok_or("Pasta de saída inválida")?.join("Letra Exports"));
-    std::fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
-    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.convert_fonts(crate::sidecar::ConversionJob { id: uuid::Uuid::new_v4().to_string(), input_files: files, output_dir, formats, subset, custom_chars, web_kit: false }).await.map_err(|e| e.to_string())
+#[allow(clippy::too_many_arguments)]
+pub async fn convert_fonts(app: AppHandle, state: State<'_, AppState>, job_id: String, face_ids: Vec<i64>, formats: Vec<String>, subset: Option<String>,
+    custom_chars: Option<String>, output_dir: Option<String>, web_kit: bool) -> Result<crate::sidecar::ConversionResult, String> {
+    if face_ids.is_empty() || (formats.is_empty() && !web_kit) { return Err("Escolha fontes e ao menos um formato".into()); }
+    let mut items = Vec::new();
+    for id in face_ids {
+        let face = state.db.get_face(id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?;
+        let path = state.db.face_path(id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+        items.push(crate::sidecar::ConversionItem { path: PathBuf::from(path), index: face.face_index as i64 });
+    }
+    let job = crate::sidecar::ConversionJob {
+        id: job_id.clone(), items, formats, web_kit,
+        output_dir: output_dir.filter(|p| !p.trim().is_empty()).map(PathBuf::from),
+        subset: subset.filter(|s| !s.is_empty()),
+        custom_chars: custom_chars.filter(|s| !s.trim().is_empty()),
+    };
+    let emitter = app.clone();
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .convert_fonts(job, move |p| { let _ = emitter.emit("conversion-progress", serde_json::json!({"jobId": job_id, "done": p.done, "total": p.total, "file": p.file})); })
+        .await.map_err(|e| format!("{e:#}"))
 }
 
 #[command]
-pub async fn get_conversion_status(state: State<'_, AppState>, job_id: String) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({}))
-}
-
-#[command]
-pub async fn generate_web_kit(state: State<'_, AppState>, face_ids: Vec<i64>, output_dir: String) -> Result<(), String> {
-    if face_ids.is_empty() { return Err("Selecione ao menos uma fonte".into()); }
-    let mut fonts = Vec::new(); for id in face_ids { fonts.push(std::path::PathBuf::from(state.activation.get_face_path(&state.db, id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?)); }
-    let output = if output_dir.is_empty() { fonts[0].parent().ok_or("Pasta inválida")?.join("Letra Web Kit") } else { std::path::PathBuf::from(output_dir) };
-    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.generate_web_kit(fonts, output, None).await.map_err(|e| e.to_string())
+pub async fn cancel_conversion(job_id: String) -> Result<bool, String> {
+    Ok(crate::sidecar::cancel_conversion(&job_id))
 }
 
 // Online (Google Fonts, Fontsource) — só APIs oficiais.

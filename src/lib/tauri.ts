@@ -127,8 +127,7 @@ export const COMMANDS = {
 
   // Converter / Sidecar
   convert_fonts: 'convert_fonts',
-  get_conversion_status: 'get_conversion_status',
-  generate_web_kit: 'generate_web_kit',
+  cancel_conversion: 'cancel_conversion',
 
   // Online (Google Fonts, Fontsource)
   online_catalog: 'online_catalog',

@@ -123,3 +123,9 @@
 @media (prefers-reduced-motion: reduce) {
   .lib-row, .lib-card, .act-switch, .act-switch::after { transition: none; }
 }
+
+/* Menu do clique direito */
+.lib-menu-backdrop { position: fixed; inset: 0; z-index: var(--z-popover, 50); }
+.lib-menu { position: fixed; min-width: 200px; padding: 4px; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
+.lib-menu button { text-align: left; border: 0; background: transparent; color: var(--color-fg); font: inherit; font-size: var(--text-sm); padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.lib-menu button:hover, .lib-menu button:focus-visible { background: var(--color-accent-muted); outline: none; }

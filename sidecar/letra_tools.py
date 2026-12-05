@@ -69,178 +69,293 @@ def error(msg: str):
 # CONVERSÃO
 # ============================================================
 
+def unique_path(path) -> Path:
+    """Nunca sobrescreve: se o destino existe, usa nome-1, nome-2…"""
+    path = Path(path)
+    if not path.exists():
+        return path
+    stem, suffix = (path.name, "") if path.is_dir() else (path.stem, path.suffix)
+    n = 1
+    while True:
+        candidate = path.with_name(f"{stem}-{n}{suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def progress(done: int, total: int, current: str):
+    """Linha de progresso no stderr; o núcleo repassa para a interface."""
+    print("PROGRESS " + json.dumps({"done": done, "total": total, "file": current}, ensure_ascii=False), file=sys.stderr, flush=True)
+
+
+SUBSETS = {
+    # Latim básico + Latin-1 (todos os acentos do português) + aspas, travessões e €.
+    "latin-pt": list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)) + [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC],
+    "latin": list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)),
+    "latin-ext": list(range(0x20, 0x250)) + list(range(0x1E00, 0x1F00)) + list(range(0x2000, 0x2070)) + [0x20AC],
+}
+
+
 def convert_fonts(args):
-    """Converte fontes entre formatos."""
-    input_data = json.loads(args.input)
-    job_id = input_data["id"]
-    input_files = [Path(f) for f in input_data["input_files"]]
-    output_dir = Path(input_data["output_dir"])
-    formats = input_data["formats"]
-    subset = input_data.get("subset")
-    custom_chars = input_data.get("custom_chars")
-    web_kit = input_data.get("web_kit", False)
+    """Converte em lote. Entrada: items [{path, index}], formatos, subset, kit web, saída."""
+    data = json.loads(args.input)
+    items = data.get("items") or [{"path": p, "index": 0} for p in data.get("input_files", [])]
+    formats = list(dict.fromkeys(data["formats"]))
+    subset = data.get("subset") or None
+    custom_chars = data.get("custom_chars") or None
+    web_kit = bool(data.get("web_kit"))
+    if web_kit:
+        formats = list(dict.fromkeys(formats + ["woff2", "woff"]))
+    fixed_dir = Path(data["output_dir"]) if data.get("output_dir") else None
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    results = []
-    errors = []
-
-    for input_path in input_files:
-        try:
-            for fmt in formats:
-                # Cada formato parte do original, sem herdar flavor ou subset anterior.
-                with TTFont(input_path) as font:
+    results, errors, kit_dirs = [], [], {}
+    total = len(items) * len(formats)
+    done = 0
+    for item in items:
+        src = Path(item["path"])
+        index = int(item.get("index") or 0)
+        out_dir = fixed_dir or (src.parent / "Letra Convertidas")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem = src.stem + (f"-{index}" if index else "")
+        if subset or custom_chars:
+            stem += f"-{subset or 'subset'}"
+        for fmt in formats:
+            progress(done, total, f"{src.name} → {fmt.upper()}")
+            try:
+                with open_face(src, index) as font:
                     if subset or custom_chars:
                         apply_subset(font, subset, custom_chars)
-                    convert_one(font, input_path, output_dir, fmt, subset, custom_chars, results)
+                    out = convert_one(font, out_dir, stem, fmt)
+                size_after = out.stat().st_size if out.is_file() else sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
+                results.append({"input": str(src), "output": str(out), "format": fmt, "size_before": src.stat().st_size,
+                                "size_after": size_after, "success": True, "error": None})
+                if web_kit and fmt in ("woff2", "woff"):
+                    kit_dirs.setdefault(str(out_dir), []).append({"output": out, "format": fmt, "source": src, "index": index})
+            except Exception as e:
+                msg = f"{src.name} → {fmt.upper()}: {e}"
+                errors.append(msg)
+                results.append({"input": str(src), "output": "", "format": fmt, "size_before": 0, "size_after": 0, "success": False, "error": str(e)})
+            done += 1
+    progress(done, total, "")
 
+    kits = []
+    for out_dir, entries in kit_dirs.items():
+        try:
+            kits.append(str(generate_web_kit(entries, Path(out_dir))))
         except Exception as e:
-            errors.append(f"{input_path}: {str(e)}")
-            results.append({"input": str(input_path), "output": "", "format": "",
-                            "size_before": 0, "size_after": 0, "success": False, "error": str(e)})
-
-    if web_kit and results:
-        generate_web_kit([r for r in results if r["success"]], output_dir)
-    print(json.dumps({"job_id": job_id, "results": results, "errors": errors}))
+            errors.append(f"Kit web: {e}")
+    print(json.dumps({"job_id": data.get("id", ""), "results": results, "errors": errors, "kits": kits}))
 
 
-def convert_one(font, input_path, output_dir, fmt, subset, custom_chars, results):
-    output_name = input_path.stem
-    if subset or custom_chars:
-        output_name += f"-{subset or 'custom'}"
+def convert_one(font: TTFont, out_dir: Path, stem: str, fmt: str) -> Path:
+    if fmt in ("woff", "woff2"):
+        font.flavor = fmt
+        out = unique_path(out_dir / f"{stem}.{fmt}")
+        save_font_atomic(font, out)
+        return out
+    font.flavor = None
+    if fmt == "ttf":
+        if "glyf" not in font:
+            cff_to_truetype(font)
+        out = unique_path(out_dir / f"{stem}.ttf")
+        save_font_atomic(font, out)
+        return out
+    if fmt == "otf":
+        if "CFF " not in font and "CFF2" not in font:
+            truetype_to_cff(font)
+        out = unique_path(out_dir / f"{stem}.otf")
+        save_font_atomic(font, out)
+        return out
+    if fmt == "svg":
+        out = unique_path(out_dir / f"{stem} SVG")
+        out.mkdir(parents=True)
+        export_svg_font(font, out)
+        return out
+    if fmt == "svgfont":
+        out = unique_path(out_dir / f"{stem}.svg")
+        write_text_atomic(out, svg_font_legacy(font))
+        return out
+    raise ValueError(f"Formato desconhecido: {fmt}")
 
-    if fmt == "woff2":
-        output_path = output_dir / f"{output_name}.woff2"
-        font.flavor = "woff2"
-        save_font_atomic(font, output_path)
-        font.flavor = None
-    elif fmt == "woff":
-        output_path = output_dir / f"{output_name}.woff"
-        font.flavor = "woff"
-        save_font_atomic(font, output_path)
-        font.flavor = None
-    elif fmt == "otf":
-        output_path = output_dir / f"{output_name}.otf"
-        # Converter para CFF (OTF)
-        convert_to_cff(font)
-        save_font_atomic(font, output_path)
-    elif fmt == "ttf":
-        output_path = output_dir / f"{output_name}.ttf"
-        # Garantir que é TTF (TrueType)
-        convert_to_truetype(font)
-        save_font_atomic(font, output_path)
-    elif fmt == "svg":
-        # Exportar pasta de SVGs
-        svg_dir = output_dir / f"{output_name}_svg"
-        svg_dir.mkdir(exist_ok=False)
-        export_svg_font(font, svg_dir)
-        output_path = svg_dir
-    else:
-        raise ValueError(f"Formato desconhecido: {fmt}")
-
-    size_before = input_path.stat().st_size
-    size_after = output_path.stat().st_size if output_path.is_file() else sum(f.stat().st_size for f in output_path.rglob("*") if f.is_file())
-
-    results.append({
-        "input": str(input_path),
-        "output": str(output_path),
-        "format": fmt,
-        "size_before": size_before,
-        "size_after": size_after,
-        "success": True,
-        "error": None
-    })
 
 def apply_subset(font: TTFont, subset: Optional[str], custom_chars: Optional[str]) -> TTFont:
-    """Aplica subset na fonte."""
     options = Options()
-    options.desubroutinize = True
-    options.hinting = True
     options.layout_features = ["*"]
-    options.notdef_glyph = True
+    options.name_IDs = ["*"]
+    options.name_languages = ["*"]
     options.notdef_outline = True
-
+    options.glyph_names = True
     subsetter = Subsetter(options=options)
     if custom_chars:
         subsetter.populate(text=custom_chars)
-    elif subset == "latin":
-        subsetter.populate(unicodes=list(range(0x0020, 0x007F)) + list(range(0x00A0, 0x0100)))
-    elif subset == "latin-ext":
-        subsetter.populate(unicodes=list(range(0x0020, 0x0250)))
+    elif subset in SUBSETS:
+        subsetter.populate(unicodes=SUBSETS[subset])
     elif subset:
         raise ValueError(f"Subset desconhecido: {subset}")
     else:
         return font
-
     subsetter.subset(font)
     return font
 
-def convert_to_cff(font: TTFont):
-    """Converte glifos TrueType para CFF (OTF)."""
-    if "CFF " not in font and "CFF2" not in font:
-        raise NotImplementedError("Conversão de contornos TrueType para CFF ainda não implementada")
-    font.flavor = None
+
+def cff_to_truetype(font: TTFont, max_err: float = 1.0):
+    """OTF (CFF) → TTF: curvas cúbicas viram quadráticas (cu2qu)."""
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib.tables._g_l_y_f import table__g_l_y_f
+    from fontTools.ttLib.tables._l_o_c_a import table__l_o_c_a
+    from fontTools.ttLib.tables._m_a_x_p import table__m_a_x_p
+    if "CFF2" in font:
+        raise ValueError("CFF2 (variável) não é suportado na conversão para TTF")
+    glyph_set = font.getGlyphSet()
+    glyf = table__g_l_y_f()
+    glyf.glyphOrder = font.getGlyphOrder()
+    glyf.glyphs = {}
+    for name in glyf.glyphOrder:
+        pen = TTGlyphPen(glyph_set)
+        # O TrueType gira os contornos no sentido oposto ao PostScript.
+        glyph_set[name].draw(Cu2QuPen(pen, max_err, reverse_direction=True))
+        glyf.glyphs[name] = pen.glyph()
+    del font["CFF "]
+    if "VORG" in font:
+        del font["VORG"]
+    font["glyf"] = glyf
+    font["loca"] = table__l_o_c_a()
+    maxp = font["maxp"]
+    maxp.tableVersion = 0x00010000
+    for attr in ("maxZones", "maxTwilightPoints", "maxStorage", "maxFunctionDefs", "maxInstructionDefs",
+                 "maxStackElements", "maxSizeOfInstructions", "maxComponentElements"):
+        setattr(maxp, attr, 0)
+    maxp.maxZones = 1
+    font["head"].glyphDataFormat = 0
+    post = font["post"]
+    post.formatType = 2.0
+    post.extraNames = []
+    post.mapping = {}
+    post.glyphOrder = glyf.glyphOrder
+    font.sfntVersion = "\x00\x01\x00\x00"
+    font["glyf"].compile(font)  # valida cedo, antes de salvar
 
 
-def convert_to_truetype(font: TTFont):
-    """Aceita contornos TrueType; não mascara CFF como arquivo TTF."""
-    if "glyf" not in font:
-        raise NotImplementedError("Conversão de contornos CFF para TrueType ainda não implementada")
-    font.flavor = None
+def truetype_to_cff(font: TTFont):
+    """TTF → OTF (CFF): curvas quadráticas viram cúbicas."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.pens.qu2cuPen import Qu2CuPen
+    if "fvar" in font:
+        raise ValueError("Fontes variáveis TrueType não são convertidas para CFF nesta versão")
+    glyph_set = font.getGlyphSet()
+    hmtx = font["hmtx"].metrics
+    char_strings = {}
+    for name in font.getGlyphOrder():
+        pen = T2CharStringPen(hmtx[name][0], glyph_set)
+        try:
+            glyph_set[name].draw(Qu2CuPen(pen, max_err=1.0, all_cubic=True, reverse_direction=True))
+        except Exception:
+            glyph_set[name].draw(pen)  # fallback: o próprio pen converte quadráticas
+        char_strings[name] = pen.getCharString()
+    names = font["name"]
+    ps_name = names.getDebugName(6) or "LetraFont"
+    top = {"FullName": names.getDebugName(4) or ps_name, "FamilyName": names.getDebugName(1) or ps_name,
+           "Weight": names.getDebugName(2) or "Regular"}
+    for tag in ("glyf", "loca", "fpgm", "prep", "cvt ", "gasp", "hdmx", "LTSH", "VDMX"):
+        if tag in font:
+            del font[tag]
+    fb = FontBuilder(font=font)
+    fb.isTTF = False
+    fb.setupCFF(ps_name, top, char_strings, {})
+    font["maxp"].tableVersion = 0x00005000
+    font["post"].formatType = 3.0
+    font.sfntVersion = "OTTO"
+
+
+def svg_font_legacy(font: TTFont) -> str:
+    """SVG Font (legado, SVG 1.1)."""
+    from xml.sax.saxutils import quoteattr
+    glyph_set = font.getGlyphSet()
+    upm = font["head"].unitsPerEm
+    hhea = font["hhea"]
+    family = font["name"].getDebugName(1) or "Letra"
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<svg xmlns="http://www.w3.org/2000/svg"><defs>',
+           f'<font id={quoteattr(family)} horiz-adv-x="{upm // 2}">',
+           f'<font-face font-family={quoteattr(family)} units-per-em="{upm}" ascent="{hhea.ascent}" descent="{hhea.descent}"/>']
+    hmtx = font["hmtx"].metrics
+    for code, name in sorted(font.getBestCmap().items()):
+        if code < 0x20:
+            continue
+        pen = SVGPathPen(glyph_set)
+        glyph_set[name].draw(pen)
+        out.append(f'<glyph unicode={quoteattr(chr(code))} glyph-name={quoteattr(name)} horiz-adv-x="{hmtx[name][0]}" d="{pen.getCommands()}"/>')
+    out.append("</font></defs></svg>")
+    return "\n".join(out)
 
 
 def export_svg_font(font: TTFont, output_dir: Path):
-    """Exporta cada glifo como SVG individual."""
+    """Pasta com um SVG por glifo (A_U+0041.svg), 1 unidade = 1 pt, baseline como no Studio."""
     glyph_set = font.getGlyphSet()
-    cmap = font.getBestCmap()
-    
-    for glyph_name in glyph_set.keys():
-        if glyph_name == ".notdef":
+    reverse = {}
+    for code, name in sorted(font.getBestCmap().items()):
+        reverse.setdefault(name, code)
+    m = font_metrics(font)
+    asc, desc = m["ascender"], m["descender"]
+    for name in font.getGlyphOrder():
+        if name == ".notdef":
             continue
-            
-        glyph = glyph_set[glyph_name]
         pen = SVGPathPen(glyph_set)
-        glyph.draw(pen)
-        
-        # Obter unicode se houver
-        unicode_val = None
-        for k, v in cmap.items():
-            if v == glyph_name:
-                unicode_val = k
-                break
-        
-        # SVG simples
-        svg_content = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {font["head"].unitsPerEm} {font["head"].unitsPerEm}">
-  <path d="{pen.getCommands()}" fill="black"/>
-</svg>'''
-        
-        safe_name = glyph_name.replace("/", "_").replace("\\", "_")
-        output_file = output_dir / f"{safe_name}.svg"
-        write_text_atomic(output_file, svg_content)
+        glyph_set[name].draw(pen)
+        adv = max(1, font["hmtx"].metrics[name][0])
+        code = reverse.get(name)
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{adv}" height="{asc - desc}" viewBox="0 0 {adv} {asc - desc}">'
+               f'<path d="{pen.getCommands()}" transform="matrix(1 0 0 -1 0 {asc})"/></svg>')
+        safe = re.sub(r'[\\/:*?"<>|]', "_", name)
+        write_text_atomic(unique_path(output_dir / (f"{safe}_U+{code:04X}.svg" if code is not None else f"{safe}.svg")), svg)
 
-def generate_web_kit(results: List[Dict], output_dir: Path):
-    """Gera kit web com CSS @font-face."""
-    css_lines = ["/* Letra Web Kit - Gerado automaticamente */", ""]
-    
-    for r in results:
-        if not r["success"]:
-            continue
-        fmt = r["format"]
-        if fmt == "svg":
-            continue
-        css_format = {"ttf": "truetype", "otf": "opentype"}.get(fmt, fmt)
-        output_path = Path(r["output"])
-        family = output_path.stem.replace("-woff2", "").replace("-woff", "").replace("-subset", "")
-        
-        css_lines.append(f"@font-face {{")
-        css_lines.append(f'  font-family: "{family}";')
-        css_lines.append(f'  src: url("{output_path.name}") format("{css_format}");')
-        css_lines.append(f'  font-weight: normal;')
-        css_lines.append(f'  font-style: normal;')
-        css_lines.append(f'  font-display: swap;')
-        css_lines.append(f"}}")
-        css_lines.append("")
-    
-    write_text_atomic(output_dir / "fonts.css", "\n".join(css_lines))
+
+def font_style(path: Path, index: int):
+    """(família, peso, estilo) para o @font-face."""
+    with open_face(path, index) as f:
+        names = f["name"]
+        family = names.getDebugName(16) or names.getDebugName(1) or path.stem
+        os2 = f["OS/2"] if "OS/2" in f else None
+        weight = getattr(os2, "usWeightClass", 400) or 400
+        italic = bool(os2 and os2.fsSelection & 1) or bool(f["head"].macStyle & 2)
+    return family, weight, "italic" if italic else "normal"
+
+
+def generate_web_kit(entries: List[Dict], output_dir: Path) -> Path:
+    """fonts.css com @font-face por estilo (WOFF2 + WOFF) e uma página de teste."""
+    from html import escape
+    by_face: Dict[str, Dict[str, Any]] = {}
+    for e in entries:
+        key = f'{e["source"]}#{e["index"]}'
+        face = by_face.setdefault(key, {"source": e["source"], "index": e["index"], "files": {}})
+        face["files"][e["format"]] = Path(e["output"]).name
+    css = ["/* Kit web gerado pelo Letra */", ""]
+    families = {}
+    for face in by_face.values():
+        family, weight, style = font_style(face["source"], face["index"])
+        families.setdefault(family, []).append((weight, style))
+        src = []
+        if "woff2" in face["files"]:
+            src.append(f'url("{face["files"]["woff2"]}") format("woff2")')
+        if "woff" in face["files"]:
+            src.append(f'url("{face["files"]["woff"]}") format("woff")')
+        css += ["@font-face {", f'  font-family: "{family}";', f"  src: {', '.join(src)};",
+                f"  font-weight: {weight};", f"  font-style: {style};", "  font-display: swap;", "}", ""]
+    css_path = unique_path(output_dir / "fonts.css")
+    write_text_atomic(css_path, "\n".join(css))
+    rows = []
+    for family, styles in sorted(families.items()):
+        for weight, style in sorted(set(styles)):
+            rows.append(f'<p style="font-family:&quot;{escape(family)}&quot;;font-weight:{weight};font-style:{style}">'
+                        f'<small>{escape(family)} {weight} {style}</small><br>Ação, coração e pão — Zebra Quixote 0123456789</p>')
+    html = ('<!doctype html><meta charset="utf-8"><title>Kit web — Letra</title>'
+            f'<link rel="stylesheet" href="{css_path.name}">'
+            '<style>body{font:16px system-ui;margin:2rem}p{font-size:32px;margin:0 0 1.2rem}small{font:12px system-ui;color:#888}</style>'
+            + "".join(rows))
+    write_text_atomic(unique_path(output_dir / "index.html"), html)
+    return css_path
+
 
 # ============================================================
 # BUILD FONT (Studio)
@@ -329,7 +444,8 @@ def build_font(args):
         font["hhea"].advanceWidthMax = max(a for a, _ in font["hmtx"].metrics.values())
 
     ext = ".otf" if is_cff else ".ttf"
-    output_path = Path(data["output_path"]).with_suffix(ext)
+    # Gerar de novo não sobrescreve: a versão anterior pode estar ativa (arquivo travado pelo Windows).
+    output_path = unique_path(Path(data["output_path"]).with_suffix(ext))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     save_font_atomic(font, output_path)
     print(json.dumps({"output_path": str(output_path)}))
@@ -466,39 +582,13 @@ def import_dafont(args):
 # ============================================================
 
 def web_kit(args):
-    """Gera kit web para fontes."""
-    input_data = json.loads(args.input)
-    fonts = [Path(f) for f in input_data["fonts"]]
-    output_dir = Path(input_data["output_dir"])
-    subset = input_data.get("subset")
-    
-    output_dir.mkdir(parents=True, exist_ok=True)
-    
-    results = []
-    for font_path in fonts:
-        font = TTFont(font_path)
-        if subset:
-            font = apply_subset(font, subset, None)
-        
-        for fmt in ["woff2", "woff"]:
-            out_name = font_path.stem
-            if subset:
-                out_name += f"-{subset}"
-            
-            if fmt == "woff2":
-                out_path = output_dir / f"{out_name}.woff2"
-                font.flavor = "woff2"
-            else:
-                out_path = output_dir / f"{out_name}.woff"
-                font.flavor = "woff"
-            
-            save_font_atomic(font, out_path)
-            font.flavor = None
-            results.append({"format": fmt, "output": str(out_path), "success": True})
-    
-    # Gerar CSS
-    generate_web_kit(results, output_dir)
-    print(json.dumps({"success": True}))
+    """Kit web = conversão com web_kit ligado (WOFF2 + WOFF + fonts.css + index.html)."""
+    data = json.loads(args.input)
+    data.setdefault("items", [{"path": p, "index": 0} for p in data.pop("fonts", [])])
+    data["formats"] = ["woff2", "woff"]
+    data["web_kit"] = True
+    args.input = json.dumps(data)
+    convert_fonts(args)
 
 # ============================================================
 # MAIN
