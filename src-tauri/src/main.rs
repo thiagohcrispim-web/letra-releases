@@ -9,15 +9,69 @@ mod db;
 mod indexer;
 mod glyphs;
 mod sidecar;
+mod system;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+/// Argumento passado pelo início automático com o Windows.
+const MINIMIZED_ARG: &str = "--minimized";
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Ícone na bandeja: abrir, desativar tudo e sair.
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Abrir o Letra", true, None::<&str>)?;
+    let deactivate = MenuItem::with_id(app, "deactivate_all", "Desativar todas as fontes", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &deactivate, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Letra")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main_window(app),
+            "deactivate_all" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = app.state::<AppState>();
+                    if let Err(err) = state.activation.deactivate_all(&state.db).await {
+                        tracing::error!("Erro ao desativar tudo: {}", err);
+                    }
+                    let _ = app.emit("activation-changed", ());
+                });
+            }
+            // Passa pelo ExitRequested, que remove os registros antes de sair.
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 struct AppState {
     db: Arc<db::Database>,
     indexer: Arc<indexer::Indexer>,
     activation: Arc<activation::ActivationManager>,
+    /// Cópia em memória da opção: o evento de fechar roda na thread da janela e não pode esperar o banco.
+    close_to_tray: std::sync::atomic::AtomicBool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -38,6 +92,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = Arc::new(tauri::async_runtime::block_on(db::Database::new(&db_path))?);
     let activation = Arc::new(activation::ActivationManager::new());
     let indexer = Arc::new(indexer::Indexer::new(Arc::clone(&db)));
+    let close_to_tray = tauri::async_runtime::block_on(db.get_setting("close_to_tray"))
+        .ok().flatten().as_deref() != Some("false");
 
     let shutdown_started = std::sync::atomic::AtomicBool::new(false);
     let shutdown_complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -51,10 +107,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![MINIMIZED_ARG]),
+        ))
         .manage(AppState {
             db,
             indexer,
             activation,
+            close_to_tray: std::sync::atomic::AtomicBool::new(close_to_tray),
         })
         .invoke_handler(tauri::generate_handler![
             // App
@@ -98,6 +159,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::add_tag,
             commands::remove_tag,
             commands::list_tags,
+            commands::set_face_tag,
+            commands::list_face_tags,
+            commands::list_smart_collections,
+            commands::save_smart_collection,
+            commands::delete_smart_collection,
+            commands::deactivate_all,
+            commands::adobe_apps_running,
+            commands::get_settings,
+            commands::set_setting,
+            commands::get_autostart,
+            commands::set_autostart,
             commands::toggle_favorite,
             commands::set_favorites,
             // Health
@@ -148,6 +220,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::copy_to_clipboard,
         ])
         .setup(|app| {
+            build_tray(app)?;
+            // Aberto pelo Windows no login: fica só na bandeja.
+            if !std::env::args().any(|a| a == MINIMIZED_ARG) {
+                show_main_window(app.handle());
+            }
             let state=app.state::<AppState>();
             state.indexer.attach_app(app.handle().clone());
             let indexer=Arc::clone(&state.indexer);
@@ -159,7 +236,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(err)=activation.restore_pinned(&db).await {
                     tracing::error!("Erro ao restaurar fontes fixadas: {}",err);
                 }
-                use tauri::Emitter;
                 let _=handle.emit("activation-changed",());
                 if let Ok(folders)=db.list_folders().await {
                     if let Err(err)=indexer.start_watching(folders.iter().filter(|f|f.watch).map(|f|std::path::PathBuf::from(&f.path)).collect()).await {
@@ -170,6 +246,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
             Ok(())
+        })
+        // Fechar a janela esconde na bandeja (as fontes continuam ativas), se a opção estiver ligada.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<AppState>().close_to_tray.load(std::sync::atomic::Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .build(tauri::generate_context!())
         .expect("Erro ao executar aplicação Tauri")

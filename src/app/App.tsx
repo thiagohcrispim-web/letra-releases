@@ -10,21 +10,22 @@ import { Online } from '@features/online/Online'
 import { Studio } from '@features/studio/Studio'
 import { Converter } from '@features/converter/Converter'
 import { Settings } from '@features/settings/Settings'
-import { useStore } from '@lib/store'
+import { useStore, type IndexingStatus } from '@lib/store'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { groupIndexedFaces } from '@lib/library'
 
 async function loadLibrary() {
-  const [rows, folders, entries, collections] = await Promise.all([
+  const [rows, folders, entries] = await Promise.all([
     invokeSafe<any[]>(COMMANDS.list_library_faces),
     invokeSafe<any[]>(COMMANDS.list_folders),
     invokeSafe<Array<{ face_id: number; active: boolean; pinned: boolean }>>(COMMANDS.list_activation_entries),
-    invokeSafe<any[]>(COMMANDS.list_collections),
+    useStore.getState().refreshCollections(),
+    useStore.getState().refreshTags(),
   ])
   const active = new Set(entries.filter((entry) => entry.active).map((entry) => entry.face_id))
   const grouped = groupIndexedFaces(rows, active)
   useStore.setState({ folders, families: grouped.families, favoriteFaceIds: grouped.favorites,
-    activeFaceIds: active, pinnedFaceIds: new Set(entries.filter((entry) => entry.pinned).map((entry) => entry.face_id)), collections })
+    activeFaceIds: active, pinnedFaceIds: new Set(entries.filter((entry) => entry.pinned).map((entry) => entry.face_id)) })
 }
 
 function AppRoutes() {
@@ -53,7 +54,8 @@ function AppRoutes() {
     const unlisteners: Array<() => void> = []
     loadLibrary().catch((error) => useStore.setState({ activationError: String(error) }))
     // Recarrega quando a indexação termina e quando o núcleo restaura as fontes fixadas.
-    createEventListener<{ running: boolean }>('indexing-progress', (event) => {
+    createEventListener<IndexingStatus>('indexing-progress', (event) => {
+      useStore.setState({ indexing: event.payload })
       if (!event.payload.running) loadLibrary().catch(console.error)
     }).then((fn) => unlisteners.push(fn)).catch(console.error)
     createEventListener('activation-changed', () => {

@@ -1,13 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { clsx } from 'clsx'
 import {
   LayoutDashboard, Search, Layers, Zap,
   Wrench, Settings, ChevronLeft, ChevronRight, Sun, Moon, Monitor,
-  Type, Activity, GitCompare, Maximize2
+  Type, Activity, GitCompare, Maximize2, Sparkles, X
 } from 'lucide-react'
 import { Button } from '@components/Button'
-import { useStore } from '@lib/store'
+import { useStore, type Collection } from '@lib/store'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { FamilyPanel } from '@features/library/FamilyPanel'
 import { PREVIEW_PRESETS } from '@features/library/filtering'
 import './layout.css'
@@ -145,37 +146,8 @@ export function Layout() {
 
         <div className="border-t border-border pt-3 px-2" aria-hidden="true" />
 
-        {/* Coleções na sidebar (resumido) */}
-        {!sidebarCollapsed && (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between px-3 py-1">
-              <p className="text-xs font-semibold text-subtle uppercase tracking-wide">Coleções</p>
-                <NavLink to="/collections" className="text-xs text-accent hover:underline" title="Gerenciar coleções">
-                  + Nova
-                </NavLink>
-            </div>
-            <nav className="px-2 space-y-0.5 max-h-40 overflow-y-auto">
-              {/* Coleções seriam renderizadas aqui dinamicamente */}
-              <div className="px-3 py-2 text-center text-sm text-subtle">
-                Arraste fontes para criar coleções
-              </div>
-            </nav>
-          </div>
-        )}
+        {!sidebarCollapsed && <SidebarCollections />}
 
-        {/* Footer da Sidebar */}
-        <div className="p-3 border-t border-border">
-          <div className="flex items-center gap-2 text-xs text-subtle">
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-success" aria-hidden="true" />
-              {activeCount} ativas
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
-              {totalFonts} fontes
-            </span>
-          </div>
-        </div>
       </aside>
 
       {/* Área Principal */}
@@ -249,22 +221,146 @@ export function Layout() {
           </aside>
         </div>
 
-        {/* Footer/Barra Inferior */}
-        <footer className="flex items-center justify-between h-[40px] px-4 border-t border-border bg-bg-elevated/80 backdrop-blur-sm">
-          <div className="flex items-center gap-4 text-sm text-muted">
-            <span>{activeCount} fontes ativas</span>
-            <span>·</span>
-            <span>{totalFonts} fontes indexadas</span>
-            <span>·</span>
-            <span>indexado</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {activeCount > 0 && (
-              <Button variant="danger" size="sm" onClick={() => {}}>Desativar tudo</Button>
-            )}
-          </div>
-        </footer>
+        <StatusBar activeCount={activeCount} totalFonts={totalFonts} />
+        <AdobeHint />
       </main>
+    </div>
+  )
+}
+
+/** Coleções na barra lateral: clicar filtra a Biblioteca, soltar fontes adiciona, o interruptor ativa tudo. */
+function SidebarCollections() {
+  const collections = useStore((s) => s.collections)
+  const smartCollections = useStore((s) => s.smartCollections)
+  const activeCollectionId = useStore((s) => s.activeCollectionId)
+  const activeSmartCollectionId = useStore((s) => s.activeSmartCollectionId)
+  const activeFaceIds = useStore((s) => s.activeFaceIds)
+  const navigate = useNavigate()
+  const [dropId, setDropId] = useState<number | null>(null)
+  const { showCollection, applySmartCollection, refreshCollections } = useStore.getState()
+
+  const onDrop = async (collection: Collection, e: DragEvent) => {
+    e.preventDefault()
+    setDropId(null)
+    const raw = e.dataTransfer.getData('application/x-letra-faces')
+    if (!raw) return
+    const ids = JSON.parse(raw) as number[]
+    await Promise.all(ids.map((faceId) => invokeSafe(COMMANDS.add_face_to_collection, { collectionId: collection.id, faceId })))
+    await refreshCollections()
+  }
+
+  const toggleCollection = async (collection: Collection, active: boolean) => {
+    // Comando do núcleo: resolve os caminhos no banco e avisa o Windows uma vez só.
+    await invokeSafe(active ? COMMANDS.activate_collection : COMMANDS.deactivate_collection, { collectionId: collection.id })
+      .catch((err) => useStore.setState({ activationError: String(err) }))
+    useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
+    if (active) useStore.getState().checkAdobe()
+  }
+
+  return (
+    <div className="side-section">
+      <div className="side-section__title">
+        <span>Coleções</span>
+        <button type="button" onClick={() => navigate('/collections')}>+ Nova</button>
+      </div>
+      <div className="side-list">
+        {collections.length === 0 && <p className="side-item" style={{ cursor: 'default' }}>Arraste fontes para uma coleção</p>}
+        {collections.map((c) => {
+          const allActive = c.faceIds.length > 0 && c.faceIds.every((id) => activeFaceIds.has(id))
+          return (
+            <div key={c.id} className="side-item" role="button" tabIndex={0}
+              aria-current={activeCollectionId === c.id}
+              data-drop={dropId === c.id}
+              onClick={() => { showCollection(activeCollectionId === c.id ? null : c.id); navigate('/') }}
+              onKeyDown={(e) => e.key === 'Enter' && showCollection(c.id)}
+              onDragOver={(e) => { if (e.dataTransfer.types.includes('application/x-letra-faces')) { e.preventDefault(); setDropId(c.id) } }}
+              onDragLeave={() => setDropId(null)}
+              onDrop={(e) => onDrop(c, e).catch(console.error)}>
+              <span className="side-item__dot" style={{ background: c.color }} aria-hidden="true" />
+              <span className="side-item__name">{c.name}</span>
+              <span className="side-item__count">{c.faceIds.length}</span>
+              <button type="button" className="act-switch" role="switch" aria-checked={allActive}
+                disabled={c.faceIds.length === 0}
+                aria-label={allActive ? `Desativar coleção ${c.name}` : `Ativar coleção ${c.name}`}
+                onClick={(e) => { e.stopPropagation(); toggleCollection(c, !allActive) }} />
+            </div>
+          )
+        })}
+        {smartCollections.map((c) => (
+          <div key={`smart-${c.id}`} className="side-item" role="button" tabIndex={0}
+            aria-current={activeSmartCollectionId === c.id}
+            title="Coleção inteligente: atualiza sozinha"
+            onClick={() => { applySmartCollection(activeSmartCollectionId === c.id ? null : c.id); navigate('/') }}
+            onKeyDown={(e) => e.key === 'Enter' && applySmartCollection(c.id)}>
+            <Sparkles size={12} style={{ color: c.color, flexShrink: 0 }} aria-hidden="true" />
+            <span className="side-item__name">{c.name}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Barra inferior: fontes ativas, total, progresso da indexação e "Desativar tudo". */
+function StatusBar({ activeCount, totalFonts }: { activeCount: number; totalFonts: number }) {
+  const indexing = useStore((s) => s.indexing)
+  const [busy, setBusy] = useState(false)
+  const running = indexing?.running ?? false
+  const pct = running && indexing && indexing.total_files > 0 ? Math.round((indexing.processed_files / indexing.total_files) * 100) : 0
+
+  const deactivateAll = async () => {
+    setBusy(true)
+    try {
+      await invokeSafe(COMMANDS.deactivate_all)
+    } catch (err) {
+      useStore.setState({ activationError: String(err) })
+    } finally {
+      useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces).catch(() => []))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <footer className="app-footer">
+      <span>{activeCount.toLocaleString('pt-BR')} {activeCount === 1 ? 'ativa' : 'ativas'}</span>
+      <span aria-hidden="true">·</span>
+      <span>{totalFonts.toLocaleString('pt-BR')} fontes</span>
+      <span aria-hidden="true">·</span>
+      {running ? (
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }} aria-live="polite">
+          Indexando {indexing!.processed_files.toLocaleString('pt-BR')} de {indexing!.total_files.toLocaleString('pt-BR')}
+          <span className="app-footer__progress" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
+        </span>
+      ) : (
+        <span>indexado</span>
+      )}
+      <span className="app-footer__spacer" />
+      {activeCount > 0 && (
+        <Button variant="danger" size="sm" disabled={busy} onClick={deactivateAll}
+          title="Fontes fixadas voltam na próxima abertura">
+          {busy ? 'Desativando…' : 'Desativar tudo'}
+        </Button>
+      )}
+    </footer>
+  )
+}
+
+/** Dica discreta quando Photoshop, Illustrator ou InDesign estão abertos. */
+function AdobeHint() {
+  const apps = useStore((s) => s.adobeHint)
+  if (!apps?.length) return null
+  const close = () => useStore.setState({ adobeHint: null })
+  return (
+    <div className="app-toast" role="status">
+      <div style={{ flex: 1 }}>
+        <p style={{ margin: 0 }}><strong>{apps.join(', ')}</strong> {apps.length === 1 ? 'está aberto' : 'estão abertos'}.</p>
+        <p style={{ margin: '4px 0 0', color: 'var(--color-fg-muted)' }}>Alguns apps da Adobe só enxergam fontes novas depois de reabrir.</p>
+        <button type="button" style={{ marginTop: 6, color: 'var(--color-accent)', padding: 0 }}
+          onClick={() => { invokeSafe(COMMANDS.set_setting, { key: 'show_adobe_warning', value: 'false' }).catch(console.error); close() }}>
+          Não mostrar mais
+        </button>
+      </div>
+      <button type="button" aria-label="Fechar aviso" onClick={close}><X size={16} /></button>
     </div>
   )
 }

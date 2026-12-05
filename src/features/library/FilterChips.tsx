@@ -1,6 +1,7 @@
 import { Grid, List, Maximize2 } from 'lucide-react'
 import { Chip } from '@components'
 import { useStore } from '@lib/store'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { CLASSIFICATIONS, hasActiveFilters } from './filtering'
 
 const VIEWS = [
@@ -16,6 +17,18 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
   const clearFilters = useStore((s) => s.clearFilters)
   const viewMode = useStore((s) => s.viewMode)
   const setViewMode = useStore((s) => s.setViewMode)
+  const searchQuery = useStore((s) => s.searchQuery)
+
+  const saveSmart = async () => {
+    const name = window.prompt('Nome da coleção inteligente')?.trim()
+    if (!name) return
+    const id = await invokeSafe<number>(COMMANDS.save_smart_collection, {
+      id: null, name, color: '#e87d1a', rules: { query: searchQuery, filters },
+    }).catch((err) => { window.alert(String(err)); return null })
+    if (id == null) return
+    await useStore.getState().refreshCollections()
+    useStore.getState().applySmartCollection(id)
+  }
 
   const toggleClass = (value: string) =>
     setFilters({
@@ -63,6 +76,7 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
         </select>
       </label>
       {hasActiveFilters(filters) && chip('Limpar', false, clearFilters)}
+      {(hasActiveFilters(filters) || searchQuery.trim()) && chip('Salvar como coleção inteligente', false, saveSmart)}
       <span className="lib-filters__spacer" />
       <span className="lib-filters__range" aria-live="polite">{resultCount.toLocaleString('pt-BR')} famílias</span>
       <div className="lib-views" role="group" aria-label="Modo de visualização">

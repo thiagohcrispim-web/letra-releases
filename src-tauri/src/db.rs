@@ -197,6 +197,14 @@ pub struct Tag {
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct SmartCollection {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub rules: serde_json::Value,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlyphProject {
     pub id: i64,
@@ -446,6 +454,91 @@ impl Database {
         self.with_connection(move |conn| {
             conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", params![name])?;
             Ok(conn.query_row("SELECT id FROM tags WHERE name = ?", params![name], |r| r.get(0))?)
+        }).await
+    }
+
+    pub async fn list_tags(&self) -> Result<Vec<Tag>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT id, name FROM tags ORDER BY name COLLATE NOCASE")?;
+            let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    pub async fn remove_tag(&self, tag_id: i64) -> Result<()> {
+        self.with_connection(move |conn| { conn.execute("DELETE FROM tags WHERE id = ?", params![tag_id])?; Ok(()) }).await
+    }
+
+    /// Marca ou desmarca a tag em várias faces de uma vez; tags sem uso somem.
+    pub async fn set_face_tag(&self, face_ids: Vec<i64>, tag_id: i64, tagged: bool) -> Result<()> {
+        self.with_transaction(move |tx| {
+            let sql = if tagged { "INSERT OR IGNORE INTO face_tags (face_id, tag_id) VALUES (?, ?)" } else { "DELETE FROM face_tags WHERE face_id = ? AND tag_id = ?" };
+            let mut stmt = tx.prepare(sql)?;
+            for id in face_ids { stmt.execute(params![id, tag_id])?; }
+            drop(stmt);
+            tx.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM face_tags)", [])?;
+            Ok(())
+        }).await
+    }
+
+    pub async fn list_face_tags(&self) -> Result<Vec<(i64, i64)>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT face_id, tag_id FROM face_tags")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    // Coleções inteligentes
+    pub async fn list_smart_collections(&self) -> Result<Vec<SmartCollection>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT id, name, color, rules_json FROM smart_collections ORDER BY name COLLATE NOCASE")?;
+            let rows = stmt.query_map([], |r| {
+                let rules: String = r.get(3)?;
+                Ok(SmartCollection { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, rules: serde_json::from_str(&rules).unwrap_or_default() })
+            })?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    pub async fn save_smart_collection(&self, id: Option<i64>, name: String, color: String, rules: serde_json::Value) -> Result<i64> {
+        let rules = rules.to_string();
+        self.with_connection(move |conn| {
+            match id {
+                Some(id) => {
+                    conn.execute("UPDATE smart_collections SET name = ?, color = ?, rules_json = ? WHERE id = ?", params![name, color, rules, id])?;
+                    Ok(id)
+                }
+                None => {
+                    conn.execute("INSERT INTO smart_collections (name, color, rules_json) VALUES (?, ?, ?)", params![name, color, rules])?;
+                    Ok(conn.last_insert_rowid())
+                }
+            }
+        }).await
+    }
+
+    pub async fn delete_smart_collection(&self, id: i64) -> Result<()> {
+        self.with_connection(move |conn| { conn.execute("DELETE FROM smart_collections WHERE id = ?", params![id])?; Ok(()) }).await
+    }
+
+    // Configurações
+    pub async fn get_settings(&self) -> Result<std::collections::HashMap<String, String>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    pub async fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let key = key.to_string();
+        self.with_connection(move |conn| Ok(conn.query_row("SELECT value FROM settings WHERE key = ?", params![key], |r| r.get(0)).optional()?)).await
+    }
+
+    pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        self.with_connection(move |conn| {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')", params![key, value])?;
+            Ok(())
         }).await
     }
 

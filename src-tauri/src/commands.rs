@@ -224,17 +224,91 @@ pub async fn remove_face_from_collection(state: State<'_, AppState>, collection_
 // Tags / Favorites
 #[command]
 pub async fn add_tag(state: State<'_, AppState>, name: String) -> Result<i64, String> {
-    state.db.add_tag(&name).await.map_err(|e| e.to_string())
+    let name = name.trim();
+    if name.is_empty() { return Err("Tag vazia".into()); }
+    state.db.add_tag(name).await.map_err(|e| e.to_string())
 }
 
 #[command]
 pub async fn remove_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), String> {
-    Ok(())
+    state.db.remove_tag(tag_id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn set_face_tag(state: State<'_, AppState>, face_ids: Vec<i64>, tag_id: i64, tagged: bool) -> Result<(), String> {
+    state.db.set_face_tag(face_ids, tag_id, tagged).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn list_face_tags(state: State<'_, AppState>) -> Result<Vec<(i64, i64)>, String> {
+    state.db.list_face_tags().await.map_err(|e| e.to_string())
+}
+
+// Coleções inteligentes
+#[command]
+pub async fn list_smart_collections(state: State<'_, AppState>) -> Result<Vec<crate::db::SmartCollection>, String> {
+    state.db.list_smart_collections().await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn save_smart_collection(state: State<'_, AppState>, id: Option<i64>, name: String, color: String, rules: serde_json::Value) -> Result<i64, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() { return Err("Dê um nome à coleção".into()); }
+    state.db.save_smart_collection(id, name, color, rules).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn delete_smart_collection(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.delete_smart_collection(id).await.map_err(|e| e.to_string())
+}
+
+// Ativação: extras da Fase 4
+#[command]
+pub async fn deactivate_all(state: State<'_, AppState>) -> Result<(), String> {
+    state.activation.deactivate_all(&state.db).await.map_err(|e| e.to_string())
+}
+
+/// Apps Adobe abertos, para a dica "reabra para ver a fonte". Vazio se o aviso estiver desligado.
+#[command]
+pub async fn adobe_apps_running(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    if state.db.get_setting("show_adobe_warning").await.map_err(|e| e.to_string())?.as_deref() == Some("false") {
+        return Ok(Vec::new());
+    }
+    let apps = tokio::task::spawn_blocking(crate::system::adobe_apps_running).await.map_err(|e| e.to_string())?;
+    Ok(apps.into_iter().map(String::from).collect())
+}
+
+// Configurações
+#[command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<std::collections::HashMap<String, String>, String> {
+    state.db.get_settings().await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    if key == "close_to_tray" {
+        state.close_to_tray.store(value != "false", std::sync::atomic::Ordering::Relaxed);
+    }
+    state.db.set_setting(key, value).await.map_err(|e| e.to_string())
+}
+
+/// Iniciar com o Windows (minimizado na bandeja), pelo registro do usuário atual.
+#[command]
+pub async fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    if enabled { launcher.enable() } else { launcher.disable() }.map_err(|e| e.to_string())
 }
 
 #[command]
 pub async fn list_tags(state: State<'_, AppState>) -> Result<Vec<crate::db::Tag>, String> {
-    Ok(Vec::new())
+    state.db.list_tags().await.map_err(|e| e.to_string())
 }
 
 #[command]

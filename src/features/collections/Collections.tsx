@@ -1,186 +1,107 @@
-import { useEffect, useState } from 'react'
-import { useStore } from '@lib/store'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Plus, Trash2, Sparkles } from 'lucide-react'
+import { Button } from '@components'
+import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
-import { Plus, FolderPlus, Trash2, Edit2, Grid, Grip } from 'lucide-react'
-import { Button, Chip, Input } from '@components'
-import { clsx } from 'clsx'
+import '../pages.css'
 
+/** Gerencia coleções (renomear, cor, ativar, excluir) e coleções inteligentes. */
 export function Collections() {
-  const {
-    collections,
-    setCollections,
-    activeCollectionId,
-    setActiveCollection,
-    addFaceToCollection,
-    removeFaceFromCollection,
-    families,
-    selectedFaceIds,
-  } = useStore()
+  const collections = useStore((s) => s.collections)
+  const smartCollections = useStore((s) => s.smartCollections)
+  const activeFaceIds = useStore((s) => s.activeFaceIds)
+  const selectedFaceIds = useStore((s) => s.selectedFaceIds)
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const refresh = () => useStore.getState().refreshCollections()
 
-  const [newCollectionName, setNewCollectionName] = useState('')
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [editName, setEditName] = useState('')
-
-  const refresh = async () => setCollections(await invokeSafe<any[]>(COMMANDS.list_collections))
-  useEffect(() => { refresh().catch(console.error) }, [])
-  const handleCreate = async () => {
-    if (!newCollectionName.trim()) return
-    const id = await invokeSafe<number>(COMMANDS.create_collection, { name: newCollectionName.trim(), color: '#e87d1a', icon: null })
+  const create = async () => {
+    if (!name.trim()) return
+    const id = await invokeSafe<number>(COMMANDS.create_collection, { name: name.trim(), color: '#e87d1a', icon: null })
+    // A seleção atual da Biblioteca entra direto na coleção nova.
     await Promise.all(selectedFaceIds.map((faceId) => invokeSafe(COMMANDS.add_face_to_collection, { collectionId: id, faceId })))
+    setName('')
     await refresh()
-    setNewCollectionName('')
+  }
+
+  const update = (c: Collection, patch: { name?: string; color?: string }) =>
+    invokeSafe(COMMANDS.update_collection, { id: c.id, name: patch.name ?? null, color: patch.color ?? null, icon: null })
+      .then(refresh).catch(console.error)
+
+  const remove = async (c: Collection) => {
+    if (!window.confirm(`Excluir a coleção "${c.name}"? As fontes continuam na biblioteca.`)) return
+    if (useStore.getState().activeCollectionId === c.id) useStore.getState().showCollection(null)
+    await invokeSafe(COMMANDS.delete_collection, { id: c.id })
+    await refresh()
+  }
+
+  const setActive = async (c: Collection, active: boolean) => {
+    await invokeSafe(active ? COMMANDS.activate_collection : COMMANDS.deactivate_collection, { collectionId: c.id })
+      .catch((err) => useStore.setState({ activationError: String(err) }))
+    useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
+    if (active) useStore.getState().checkAdobe()
+  }
+
+  const removeSmart = async (id: number, smartName: string) => {
+    if (!window.confirm(`Excluir a coleção inteligente "${smartName}"?`)) return
+    if (useStore.getState().activeSmartCollectionId === id) useStore.getState().applySmartCollection(null)
+    await invokeSafe(COMMANDS.delete_smart_collection, { id })
+    await refresh()
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-bg-elevated/50">
-        <h1 className="text-lg font-semibold">Coleções</h1>
-        <div className="flex-1 max-w-xs flex gap-2">
-          <Input
-            value={newCollectionName}
-            onChange={(e) => setNewCollectionName(e.target.value)}
-            placeholder="Nome da nova coleção"
-            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-          />
-          <Button variant="primary" size="sm" onClick={handleCreate}>
-            <Plus size={16} /> Criar
-          </Button>
-        </div>
-      </div>
+    <div className="page">
+      <div className="page__head"><h1>Coleções</h1></div>
+      <div className="page__body">
+        <div className="page__inner">
+          <section className="card">
+            <h2>Nova coleção</h2>
+            <div className="row">
+              <input className="coll-row__name" style={{ borderColor: 'var(--color-border)' }} value={name}
+                placeholder="Nome da coleção" aria-label="Nome da nova coleção"
+                onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create().catch(console.error)} />
+              <Button variant="primary" size="sm" onClick={() => create().catch(console.error)}><Plus size={16} /> Criar</Button>
+            </div>
+            {selectedFaceIds.length > 0 && <p className="muted">{selectedFaceIds.length} estilos selecionados entram na coleção nova.</p>}
+            <p className="muted">Dica: arraste fontes da Biblioteca para uma coleção na barra lateral.</p>
+          </section>
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar de coleções */}
-        <aside className="w-72 border-r border-border bg-bg-elevated/50 overflow-y-auto p-3">
-          <div className="space-y-1">
-            {collections.map((collection) => {
-              const isActive = activeCollectionId === collection.id
-              const faceCount = collection.faceIds.length
+          <section className="card">
+            <h2>Suas coleções</h2>
+            {collections.length === 0 && <p className="muted">Nenhuma coleção ainda.</p>}
+            {collections.map((c) => {
+              const allActive = c.faceIds.length > 0 && c.faceIds.every((id) => activeFaceIds.has(id))
               return (
-                <button
-                  key={collection.id}
-                  onClick={() => setActiveCollection(collection.id)}
-                  className={clsx(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-fast',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                    isActive ? 'bg-accent-muted text-accent' : 'text-fg hover:bg-bg-hover'
-                  )}
-                  aria-pressed={isActive}
-                >
-                  <span
-                    className="w-3 h-3 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: collection.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate flex-1">{collection.name}</span>
-                  <span className="text-xs text-muted">{faceCount}</span>
-                </button>
+                <div key={c.id} className="coll-row">
+                  <input type="color" value={c.color} aria-label={`Cor de ${c.name}`} onChange={(e) => update(c, { color: e.target.value })} />
+                  <input className="coll-row__name" defaultValue={c.name} aria-label="Nome da coleção"
+                    onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== c.name) update(c, { name: v }) }}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                  <span className="muted">{c.faceIds.length} estilos</span>
+                  <Button variant="ghost" size="sm" onClick={() => { useStore.getState().showCollection(c.id); navigate('/') }}>Ver</Button>
+                  <button type="button" className="act-switch" role="switch" aria-checked={allActive} disabled={c.faceIds.length === 0}
+                    aria-label={allActive ? `Desativar ${c.name}` : `Ativar ${c.name}`} onClick={() => setActive(c, !allActive)} />
+                  <Button variant="ghost" size="sm" aria-label={`Excluir ${c.name}`} onClick={() => remove(c).catch(console.error)}><Trash2 size={16} /></Button>
+                </div>
               )
             })}
-          </div>
+          </section>
 
-          {collections.length === 0 && (
-            <div className="text-center py-8 text-sm text-muted">
-              <FolderPlus size={32} className="mx-auto mb-2 opacity-30" />
-              <p>Nenhuma coleção ainda</p>
-              <p className="text-xs mt-1">Crie uma acima ou arraste fontes</p>
-            </div>
-          )}
-        </aside>
-
-        {/* Área da coleção ativa */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {activeCollectionId ? (
-            <CollectionDetail collectionId={activeCollectionId} />
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-center text-muted">
-              <Grip size={48} className="mb-4 opacity-30" />
-              <h3 className="text-lg font-medium mb-1">Selecione uma coleção</h3>
-              <p className="text-sm">Ou crie uma nova acima</p>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function CollectionDetail({ collectionId }: { collectionId: number }) {
-  const { collections, setCollections, setActiveCollection, setActiveFaces, families } = useStore()
-  const collection = collections.find((c) => c.id === collectionId)
-  const [editing, setEditing] = useState(false)
-  const [name, setName] = useState(collection?.name || '')
-
-  if (!collection) return null
-
-  const faces = collection.faceIds
-    .map((id) => families.flatMap((f) => f.faces).find((face) => face.id === id))
-    .filter(Boolean) as any[]
-
-  const handleSave = () => {
-    if (name.trim()) {
-      invokeSafe(COMMANDS.update_collection, { id: collectionId, name: name.trim(), color: null, icon: null })
-        .then(() => invokeSafe<any[]>(COMMANDS.list_collections)).then(setCollections).catch(console.error)
-      setEditing(false)
-    }
-  }
-  const toggleActivation = async () => {
-    const anyActive = collection.faceIds.some((id) => useStore.getState().activeFaceIds.has(id))
-    await invokeSafe(anyActive ? COMMANDS.deactivate_collection : COMMANDS.activate_collection, { collectionId })
-    setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
-  }
-
-  return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {editing ? (
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSave()}
-              onBlur={handleSave}
-              autoFocus
-              className="w-64"
-            />
-          ) : (
-            <h2 className="text-xl font-semibold" onDoubleClick={() => setEditing(true)}>{collection.name}</h2>
-          )}
-          <span className="text-sm text-muted">{faces.length} fontes</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => toggleActivation().catch(console.error)}>
-            {collection.faceIds.some((id) => useStore.getState().activeFaceIds.has(id)) ? 'Desativar' : 'Ativar'}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setEditing(!editing)}>
-            {editing ? 'Salvar' : 'Editar'}
-          </Button>
-          <Button variant="danger" size="sm" onClick={() => invokeSafe(COMMANDS.delete_collection, { id: collectionId }).then(() => { setActiveCollection(null); return invokeSafe<any[]>(COMMANDS.list_collections) }).then(setCollections).catch(console.error)}>
-            <Trash2 size={16} /> Excluir
-          </Button>
-        </div>
-      </div>
-
-      {faces.length === 0 ? (
-        <div className="text-center py-12 border-2 border-dashed border-border rounded-lg">
-          <p className="text-muted mb-2">Esta coleção está vazia</p>
-          <p className="text-sm">Arraste fontes da biblioteca para cá</p>
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {faces.map((face) => (
-            <div key={face.id} className="flex items-center gap-3 p-3 bg-bg-elevated border border-border rounded-lg">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium truncate">{face.family}</p>
-                <p className="text-sm text-muted truncate">{face.subfamily}</p>
+          <section className="card">
+            <h2>Coleções inteligentes</h2>
+            <p className="muted">Busca + filtros salvos. Atualizam sozinhas quando fontes novas chegam. Crie pela barra de filtros da Biblioteca.</p>
+            {smartCollections.map((c) => (
+              <div key={c.id} className="coll-row">
+                <Sparkles size={16} style={{ color: c.color }} aria-hidden="true" />
+                <span className="coll-row__name">{c.name}{c.rules.query ? ` — “${c.rules.query}”` : ''}</span>
+                <Button variant="ghost" size="sm" onClick={() => { useStore.getState().applySmartCollection(c.id); navigate('/') }}>Ver</Button>
+                <Button variant="ghost" size="sm" aria-label={`Excluir ${c.name}`} onClick={() => removeSmart(c.id, c.name).catch(console.error)}><Trash2 size={16} /></Button>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.remove_face_from_collection, { collectionId, faceId: face.id }).then(() => invokeSafe<any[]>(COMMANDS.list_collections)).then(setCollections).catch(console.error)} aria-label="Remover da coleção">
-                <Trash2 size={16} />
-              </Button>
-            </div>
-          ))}
+            ))}
+          </section>
         </div>
-      )}
+      </div>
     </div>
   )
 }
-

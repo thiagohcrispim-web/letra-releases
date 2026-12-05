@@ -144,6 +144,13 @@ impl ActivationManager {
         Ok(())
     }
 
+    /// "Desativar tudo": tira do Windows tudo o que esta instância registrou.
+    /// Fixações continuam salvas e voltam na próxima abertura.
+    pub async fn deactivate_all(&self, db: &Database) -> Result<()> {
+        let ids = self.paths.lock().unwrap().keys().copied().collect();
+        self.deactivate_many(db, ids).await
+    }
+
     /// Desativa e esquece as faces (ex.: pasta removida da biblioteca).
     pub async fn forget_faces(&self, db: &Database, face_ids: Vec<i64>) -> Result<()> {
         {

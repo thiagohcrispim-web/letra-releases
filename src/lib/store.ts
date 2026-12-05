@@ -135,6 +135,8 @@ interface AppState {
   /** face_id -> ids das tags */
   faceTags: Map<number, number[]>
   indexing: IndexingStatus | null
+  /** Apps Adobe abertos na última ativação (dica de reabrir). */
+  adobeHint: string[] | null
   viewMode: 'list' | 'grid' | 'poster'
 
   // Activation
@@ -211,6 +213,14 @@ interface AppState {
   /** Ativa ou desativa várias faces num único pedido ao núcleo. */
   setFacesActive: (faceIds: number[], active: boolean) => Promise<void>
   setFavorites: (faceIds: number[], favorite: boolean) => Promise<void>
+  /** Mostra a dica da Adobe se algum app estiver aberto (e o aviso ligado). */
+  checkAdobe: () => Promise<void>
+  refreshCollections: () => Promise<void>
+  refreshTags: () => Promise<void>
+  /** Restringe a Biblioteca a uma coleção comum (ou nenhuma). */
+  showCollection: (id: number | null) => void
+  /** Aplica as regras de uma coleção inteligente na Biblioteca. */
+  applySmartCollection: (id: number | null) => void
   toggleFaceSelection: (faceId: number, multi?: boolean) => void
   clearSelection: () => void
   selectAllVisible: (faceIds: number[]) => void
@@ -286,6 +296,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   smartCollections: [],
   faceTags: new Map(),
   indexing: null,
+  adobeHint: null,
   viewMode: 'list',
   activeFaceIds: new Set(),
   pinnedFaceIds: new Set(),
@@ -324,6 +335,7 @@ type AppActionKeys =
   | 'setFamilies' | 'updateFace' | 'removeFace'
   | 'setSearchQuery' | 'setFilters' | 'clearFilters'
   | 'selectFamily' | 'setPanelFamily' | 'setFacesActive' | 'setFavorites'
+  | 'checkAdobe' | 'refreshCollections' | 'refreshTags' | 'showCollection' | 'applySmartCollection'
   | 'toggleFaceSelection' | 'clearSelection' | 'selectAllVisible'
   | 'setActiveFaces' | 'toggleFaceActivation' | 'setActivating' | 'togglePin'
   | 'setCollections' | 'addCollection' | 'updateCollection' | 'deleteCollection'
@@ -402,6 +414,7 @@ export const useStore = create<AppState>()(
       set({ activationError: null })
       try {
         await invokeSafe(active ? COMMANDS.activate_family : COMMANDS.deactivate_family, { faceIds })
+        if (active) get().checkAdobe()
       } catch (error) {
         set({ activationError: String(error) })
       } finally {
@@ -418,6 +431,37 @@ export const useStore = create<AppState>()(
         faceIds.forEach((id) => (favorite ? next.add(id) : next.delete(id)))
         const families = s.families.map((fam) => ({ ...fam, favoriteCount: fam.faces.filter((f) => next.has(f.id)).length }))
         return { favoriteFaceIds: next, families }
+      })
+    },
+    checkAdobe: async () => {
+      const apps = await invokeSafe<string[]>(COMMANDS.adobe_apps_running).catch(() => [])
+      if (apps.length) set({ adobeHint: apps })
+    },
+    refreshCollections: async () => {
+      const [collections, smartCollections] = await Promise.all([
+        invokeSafe<Collection[]>(COMMANDS.list_collections),
+        invokeSafe<SmartCollection[]>(COMMANDS.list_smart_collections),
+      ])
+      set({ collections, smartCollections })
+    },
+    refreshTags: async () => {
+      const [tags, pairs] = await Promise.all([
+        invokeSafe<Tag[]>(COMMANDS.list_tags),
+        invokeSafe<Array<[number, number]>>(COMMANDS.list_face_tags),
+      ])
+      const faceTags = new Map<number, number[]>()
+      for (const [faceId, tagId] of pairs) faceTags.set(faceId, [...(faceTags.get(faceId) ?? []), tagId])
+      set({ tags, faceTags })
+    },
+    showCollection: (activeCollectionId) => set({ activeCollectionId, activeSmartCollectionId: null }),
+    applySmartCollection: (id) => {
+      const smart = get().smartCollections.find((c) => c.id === id)
+      if (!smart) { set({ activeSmartCollectionId: null }); return }
+      set({
+        activeSmartCollectionId: id,
+        activeCollectionId: null,
+        searchQuery: smart.rules.query ?? '',
+        filters: { ...defaultFilters, ...smart.rules.filters },
       })
     },
     toggleFaceSelection: (faceId, multi = false) =>
@@ -446,8 +490,9 @@ export const useStore = create<AppState>()(
       get().setActivating(faceId, true)
       set({ activationError: null })
       try {
-        const command = get().activeFaceIds.has(faceId) ? COMMANDS.deactivate_face : COMMANDS.activate_face
-        await invokeSafe(command, { faceId })
+        const activating = !get().activeFaceIds.has(faceId)
+        await invokeSafe(activating ? COMMANDS.activate_face : COMMANDS.deactivate_face, { faceId })
+        if (activating) get().checkAdobe()
         const ids = await invokeSafe<number[]>(COMMANDS.get_active_faces)
         get().setActiveFaces(ids)
       } catch (error) {

@@ -3,6 +3,8 @@ import { useStore, type FontFace } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { PreviewText } from './PreviewText'
 import { representativeFace } from './filtering'
+import { TagEditor } from './TagEditor'
+import '../pages.css'
 import './library.css'
 
 const CLASS_LABEL: Record<string, string> = { serif: 'Serif', sans: 'Sans', script: 'Script', display: 'Display', mono: 'Mono' }
@@ -52,6 +54,11 @@ export function FamilyPanel() {
               active={activeFaceIds.has(face.id)} pinned={pinnedFaceIds.has(face.id)} busy={activating.has(face.id)}
               onToggle={() => toggleFaceActivation(face.id)} onPin={() => togglePin(face.id)} />
           ))}
+        </section>
+
+        <section className="fam-panel__section" aria-label="Tags">
+          <h3>Tags</h3>
+          <TagEditor faceIds={ids} />
         </section>
 
         <section className="fam-panel__section" aria-label="Ficha da fonte">

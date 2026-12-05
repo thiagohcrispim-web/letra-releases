@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent } from 'react'
-import { Pin, Star, FolderPlus } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
+import { Pin, Star, FolderPlus, X } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
@@ -32,6 +32,13 @@ export function Library() {
   const activeFaceIds = useStore((s) => s.activeFaceIds)
   const favoriteFaceIds = useStore((s) => s.favoriteFaceIds)
   const selectedFamilies = useStore((s) => s.selectedFamilies)
+  const collections = useStore((s) => s.collections)
+  const activeCollectionId = useStore((s) => s.activeCollectionId)
+  const smartCollections = useStore((s) => s.smartCollections)
+  const activeSmartCollectionId = useStore((s) => s.activeSmartCollectionId)
+  const activeCollection = collections.find((c) => c.id === activeCollectionId) ?? null
+  const activeSmart = smartCollections.find((c) => c.id === activeSmartCollectionId) ?? null
+  const onlyFaceIds = useMemo(() => (activeCollection ? new Set(activeCollection.faceIds) : null), [activeCollection])
 
   // Busca no índice FTS (designer, foundry, PostScript, tags). O nome da família é filtrado aqui mesmo.
   const query = useDebounced(searchQuery.trim(), 120)
@@ -46,8 +53,8 @@ export function Library() {
   }, [query])
 
   const filtered = useMemo(
-    () => filterFamilies(families, { query: searchQuery, ftsIds, filters, activeIds: activeFaceIds, favoriteIds: favoriteFaceIds }),
-    [families, searchQuery, ftsIds, filters, activeFaceIds, favoriteFaceIds]
+    () => filterFamilies(families, { query: searchQuery, ftsIds, filters, activeIds: activeFaceIds, favoriteIds: favoriteFaceIds, onlyFaceIds }),
+    [families, searchQuery, ftsIds, filters, activeFaceIds, favoriteFaceIds, onlyFaceIds]
   )
   const order = useMemo(() => filtered.map((f) => f.family), [filtered])
   const selectedSet = useMemo(() => new Set(selectedFamilies), [selectedFamilies])
@@ -89,6 +96,19 @@ export function Library() {
   const selectedFaceIds = () =>
     filtered.filter((f) => selectedSet.has(f.family)).flatMap((f) => f.faces.map((face) => face.id))
 
+  // Arrastar leva a família (ou a seleção inteira, se ela fizer parte) para uma coleção da barra lateral.
+  const onDragStart = (family: FamilyGroup, e: DragEvent) => {
+    const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
+    e.dataTransfer.setData('application/x-letra-faces', JSON.stringify(ids))
+    e.dataTransfer.effectAllowed = 'copy'
+  }
+
+  const addToCollection = async (collectionId: number) => {
+    const ids = selectedFaceIds()
+    await Promise.all(ids.map((faceId) => invokeSafe(COMMANDS.add_face_to_collection, { collectionId, faceId })))
+    await useStore.getState().refreshCollections()
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (!selectedFamilies.length || (e.target as HTMLElement).closest('input, select, textarea')) return
     if (e.key === ' ') {
@@ -96,6 +116,11 @@ export function Library() {
       e.preventDefault()
       const ids = selectedFaceIds()
       setFacesActive(ids, !ids.every((id) => activeFaceIds.has(id)))
+    } else if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) {
+      // F: favorita as selecionadas; se todas já são favoritas, desfaz.
+      e.preventDefault()
+      const ids = selectedFaceIds()
+      setFavorites(ids, !ids.every((id) => favoriteFaceIds.has(id))).catch(console.error)
     } else if (e.key === 'Escape') {
       useStore.setState({ selectedFamilies: [] })
     }
@@ -112,8 +137,21 @@ export function Library() {
     <div className="lib">
       <FilterChips resultCount={filtered.length} />
 
+      {(activeCollection || activeSmart) && (
+        <div className="lib-selection" role="status">
+          <span className="side-item__dot" style={{ background: (activeCollection ?? activeSmart)!.color }} aria-hidden="true" />
+          <span>Mostrando {activeSmart ? 'a coleção inteligente' : 'a coleção'} <strong>{(activeCollection ?? activeSmart)!.name}</strong></span>
+          <button type="button" className="lib-icon" aria-label="Mostrar a biblioteca inteira"
+            onClick={() => activeSmart ? useStore.getState().applySmartCollection(null) : useStore.getState().showCollection(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {selectedFamilies.length > 1 && (
         <SelectionBar
+          collections={collections}
+          onAddToCollection={(id) => addToCollection(id).catch(console.error)}
           count={selectedFamilies.length}
           onActivate={(active) => setFacesActive(selectedFaceIds(), active)}
           onFavorite={() => setFavorites(selectedFaceIds(), true).catch(console.error)}
@@ -140,7 +178,7 @@ export function Library() {
                   <div key={row.key} className="lib-grid-row" role="row" style={{ ...style, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
                     {items.map((family) => (
                       <FamilyCard key={family.family} family={family} selected={selectedSet.has(family.family)}
-                        onClick={(e) => onItemClick(family.family, e)} />
+                        onClick={(e) => onItemClick(family.family, e)} onDragStart={(e) => onDragStart(family, e)} />
                     ))}
                   </div>
                 )
@@ -149,7 +187,8 @@ export function Library() {
               return (
                 <FamilyRow key={family.family} family={family} poster={viewMode === 'poster'} style={style}
                   text={previewText} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
-                  selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)} />
+                  selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)}
+                  onDragStart={(e) => onDragStart(family, e)} />
               )
             })}
           </div>
@@ -159,15 +198,26 @@ export function Library() {
   )
 }
 
-function SelectionBar({ count, onActivate, onFavorite, onClear }: {
-  count: number; onActivate: (active: boolean) => void; onFavorite: () => void; onClear: () => void
+function SelectionBar({ count, collections, onAddToCollection, onActivate, onFavorite, onClear }: {
+  count: number
+  collections: Array<{ id: number; name: string }>
+  onAddToCollection: (id: number) => void
+  onActivate: (active: boolean) => void
+  onFavorite: () => void
+  onClear: () => void
 }) {
   return (
     <div className="lib-selection" role="region" aria-label="Ações em lote">
       <strong>{count} famílias selecionadas</strong>
       <Button size="sm" variant="primary" onClick={() => onActivate(true)}>Ativar</Button>
       <Button size="sm" variant="secondary" onClick={() => onActivate(false)}>Desativar</Button>
-      <Button size="sm" variant="ghost" leftIcon={<Star size={14} />} onClick={onFavorite}>Favoritar</Button>
+      <Button size="sm" variant="ghost" leftIcon={<Star size={14} />} onClick={onFavorite}>Favoritar (F)</Button>
+      {collections.length > 0 && (
+        <select aria-label="Adicionar à coleção" value="" onChange={(e) => e.target.value && onAddToCollection(Number(e.target.value))}>
+          <option value="">Adicionar à coleção…</option>
+          {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      )}
       <Button size="sm" variant="ghost" onClick={onClear}>Limpar seleção</Button>
     </div>
   )
@@ -220,9 +270,10 @@ interface RowProps {
   size: number
   selected: boolean
   onClick: (e: MouseEvent) => void
+  onDragStart: (e: DragEvent) => void
 }
 
-function FamilyRow({ family, poster, style, text, size, selected, onClick }: RowProps) {
+function FamilyRow({ family, poster, style, text, size, selected, onClick, onDragStart }: RowProps) {
   const st = useFamilyState(family)
   const rep = representativeFace(family)
   const meta = (
@@ -240,7 +291,8 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick }: Row
     </div>
   )
   return (
-    <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}>
+    <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}
+      draggable onDragStart={onDragStart}>
       {poster ? (
         <>
           <div className="lib-row__meta">
@@ -263,10 +315,12 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick }: Row
   )
 }
 
-function FamilyCard({ family, selected, onClick }: { family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void }) {
+function FamilyCard({ family, selected, onClick, onDragStart }: {
+  family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void; onDragStart: (e: DragEvent) => void
+}) {
   const rep = representativeFace(family)
   return (
-    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick}>
+    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart}>
       <div className="lib-card__aa"><PreviewText faceId={rep.id} text="Aa" size={64} /></div>
       <div className="lib-card__foot">
         <strong title={family.family}>{family.family}</strong>

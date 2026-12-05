@@ -180,6 +180,15 @@ LEFT JOIN favorites fav ON f.id = fav.face_id
 WHERE f.status = 'ok'
 GROUP BY f.family;
 
+-- Coleções inteligentes: regras (busca + filtros) salvas em JSON e avaliadas ao vivo
+CREATE TABLE IF NOT EXISTS smart_collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#e87d1a',
+    rules_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Configurações do app (key-value)
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -193,7 +202,8 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
     ('auto_start', 'false'),
     ('watch_folders', 'true'),
     ('lazy_preview', 'true'),
-    ('show_adobe_warning', 'true');
+    ('show_adobe_warning', 'true'),
+    ('close_to_tray', 'true');
 
 -- Índice real de busca; manter sincronizado também para importações individuais.
 CREATE VIRTUAL TABLE IF NOT EXISTS faces_fts USING fts5(

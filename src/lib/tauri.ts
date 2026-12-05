@@ -49,6 +49,17 @@ export const COMMANDS = {
   search_faces: 'search_faces',
   search_face_ids: 'search_face_ids',
   set_favorites: 'set_favorites',
+  set_face_tag: 'set_face_tag',
+  list_face_tags: 'list_face_tags',
+  list_smart_collections: 'list_smart_collections',
+  save_smart_collection: 'save_smart_collection',
+  delete_smart_collection: 'delete_smart_collection',
+  deactivate_all: 'deactivate_all',
+  adobe_apps_running: 'adobe_apps_running',
+  get_settings: 'get_settings',
+  set_setting: 'set_setting',
+  get_autostart: 'get_autostart',
+  set_autostart: 'set_autostart',
 
   // Activation
   activate_face: 'activate_face',

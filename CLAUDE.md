@@ -94,7 +94,10 @@ npm run lint                                      # 0 erros esperados
 - Fase 1 — pronta neste PC (ver docs/validacao/VALIDACAO_ADOBE.md). Pendente: instalador em máquina limpa
   e limpeza de registros após encerramento forçado.
 - Fase 2 — funcional (ver docs/validacao/VALIDACAO_FASE2.md). Pendente: benchmark de 10 mil fontes < 30 s.
-- Fases 3–9 — só esqueleto. Próxima: Fase 3.
+- Fase 3 — feita (biblioteca virtualizada, prévia, filtros, busca, painel da família).
+- Fase 4 — feita (coleções com arrastar, coleções inteligentes, tags, favoritos, bandeja, iniciar com
+  o Windows, Desativar tudo, aviso Adobe). Pendente: testes manuais e meta de 10 mil fontes.
+- Fases 5–9 — só esqueleto. Próxima: Fase 5.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

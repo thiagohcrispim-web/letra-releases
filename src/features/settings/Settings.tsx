@@ -1,227 +1,74 @@
+import { useEffect, useState } from 'react'
+import { Moon, Sun, Monitor } from 'lucide-react'
+import { Button, Toggle } from '@components'
 import { useStore } from '@lib/store'
-import { Moon, Sun, Monitor, HardDrive, Database, Shield, Bell, Wrench, Info, ExternalLink } from 'lucide-react'
-import { clsx } from 'clsx'
-import { Button, Toggle, Input, Select } from '@components'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
+import '../pages.css'
 
+const THEMES = [
+  { value: 'system', label: 'Sistema', icon: Monitor },
+  { value: 'light', label: 'Claro', icon: Sun },
+  { value: 'dark', label: 'Escuro', icon: Moon },
+] as const
+
+/** Ajustes reais: tema, bandeja, iniciar com o Windows e aviso da Adobe. */
 export function Settings() {
-  const { theme, setTheme } = useStore()
+  const theme = useStore((s) => s.theme)
+  const setTheme = useStore((s) => s.setTheme)
+  const [settings, setSettings] = useState<Record<string, string>>({})
+  const [autostart, setAutostart] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const themes = [
-    { value: 'system', label: 'Sistema', icon: Monitor, desc: 'Segue o Windows (claro/escuro)' },
-    { value: 'light', label: 'Claro', icon: Sun, desc: 'Sempre tema claro' },
-    { value: 'dark', label: 'Escuro', icon: Moon, desc: 'Sempre tema escuro' },
-  ] as const
+  useEffect(() => {
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings).then(setSettings).catch((e) => setError(String(e)))
+    invokeSafe<boolean>(COMMANDS.get_autostart).then(setAutostart).catch(() => {})
+  }, [])
+
+  const flag = (key: string, fallback = true) => (settings[key] ?? String(fallback)) !== 'false'
+  const setFlag = (key: string, value: boolean) => {
+    setSettings((s) => ({ ...s, [key]: String(value) }))
+    invokeSafe(COMMANDS.set_setting, { key, value: String(value) }).catch((e) => setError(String(e)))
+  }
+  const toggleAutostart = (value: boolean) => {
+    setAutostart(value)
+    invokeSafe(COMMANDS.set_autostart, { enabled: value }).catch((e) => { setAutostart(!value); setError(String(e)) })
+  }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="px-4 py-3 border-b border-border bg-bg-elevated/50">
-        <h1 className="text-lg font-semibold">Ajustes</h1>
-      </div>
+    <div className="page">
+      <div className="page__head"><h1>Ajustes</h1></div>
+      <div className="page__body">
+        <div className="page__inner">
+          {error && <p className="muted" role="alert" style={{ color: 'var(--color-danger)' }}>{error}</p>}
 
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="max-w-2xl mx-auto space-y-8">
-          {/* Aparência */}
-          <section className="bg-bg-elevated border border-border rounded-xl p-6 space-y-6">
-            <h2 className="flex items-center gap-2 font-medium">
-              <Moon size={20} className="text-accent" />
-              Aparência
-            </h2>
-
-            <div className="space-y-3">
-              <label className="block text-sm font-medium">Tema</label>
-              <div className="grid grid-cols-3 gap-3">
-                {themes.map((t) => {
-                  const Icon = t.icon
-                  const isActive = theme === t.value
-                  return (
-                    <button
-                      key={t.value}
-                      onClick={() => setTheme(t.value)}
-                      className={clsx(
-                        'p-4 rounded-lg border-2 text-left transition-fast',
-                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                        isActive ? 'border-accent bg-accent-muted' : 'border-border hover:border-accent/50'
-                      )}
-                      aria-pressed={isActive}
-                    >
-                      <Icon size={24} className={clsx('mx-auto mb-2', isActive ? 'text-accent' : 'text-muted')} />
-                      <p className="font-medium text-center">{t.label}</p>
-                      <p className="text-xs text-muted text-center mt-1">{t.desc}</p>
-                    </button>
-                  )
-                })}
-              </div>
+          <section className="card">
+            <h2>Aparência</h2>
+            <div className="row">
+              {THEMES.map(({ value, label, icon: Icon }) => (
+                <Button key={value} size="sm" variant={theme === value ? 'primary' : 'outline'} aria-pressed={theme === value}
+                  onClick={() => setTheme(value)}>
+                  <Icon size={16} /> {label}
+                </Button>
+              ))}
             </div>
           </section>
 
-          {/* Biblioteca */}
-          <section className="bg-bg-elevated border border-border rounded-xl p-6 space-y-6">
-            <h2 className="flex items-center gap-2 font-medium">
-              <HardDrive size={20} className="text-accent" />
-              Biblioteca
-            </h2>
-
-            <div className="space-y-4">
-              <Toggle
-                label="Observar pastas automaticamente"
-                checked={true}
-                onChange={() => {}}
-                description="Novas fontes aparecem sozinhas, removidas somem"
-              />
-              <Toggle
-                label="Indexar em segundo plano"
-                checked={true}
-                onChange={() => {}}
-                description="Não trava a interface durante a indexação"
-              />
-              <Toggle
-                label="Prévia preguiçosa (lazy load)"
-                checked={true}
-                onChange={() => {}}
-                description="Carrega fonte só quando visível na tela"
-              />
-
-              <div className="pt-4 border-t border-border">
-                <h3 className="font-medium mb-3">Pastas indexadas</h3>
-                <div className="space-y-2">
-                  <FolderRow path="C:\\Users\\Thiago\\Fonts" count={1240} watching />
-                  <FolderRow path="C:\\Design\\Typefaces" count={342} watching />
-                </div>
-                <Button variant="outline" className="w-full mt-2" onClick={() => {}}>
-                  + Adicionar pasta
-                </Button>
-              </div>
-            </div>
+          <section className="card">
+            <h2>Ativação e bandeja</h2>
+            <Toggle label="Iniciar com o Windows" checked={autostart} onChange={toggleAutostart}
+              description="Abre minimizado na bandeja e reativa as fontes fixadas" />
+            <Toggle label="Fechar para a bandeja" checked={flag('close_to_tray')} onChange={(v) => setFlag('close_to_tray', v)}
+              description="O X esconde a janela; as fontes ativas continuam ativas. Use Sair na bandeja para encerrar." />
+            <Toggle label="Avisar quando apps da Adobe estiverem abertos" checked={flag('show_adobe_warning')}
+              onChange={(v) => setFlag('show_adobe_warning', v)}
+              description="Photoshop e InDesign só enxergam fontes novas depois de reabrir" />
           </section>
 
-          {/* Ativação */}
-          <section className="bg-bg-elevated border border-border rounded-xl p-6 space-y-6">
-            <h2 className="flex items-center gap-2 font-medium">
-              <Shield size={20} className="text-accent" />
-              Ativação
-            </h2>
-
-            <div className="space-y-4">
-              <Toggle
-                label="Restaurar fontes fixadas ao iniciar"
-                checked={true}
-                onChange={() => {}}
-                description="Fontes com pin voltam ativas automaticamente"
-              />
-              <Toggle
-                label="Iniciar com o Windows (minimizado na bandeja)"
-                checked={false}
-                onChange={() => {}}
-                description="Mantém fontes fixadas ativas mesmo com Letra fechado"
-              />
-              <Toggle
-                label="Avisar sobre apps Adobe abertos"
-                checked={true}
-                onChange={() => {}}
-                description="Mostra dica se Photoshop/Illustrator/InDesign estiverem abertos"
-              />
-            </div>
-          </section>
-
-          {/* Dados */}
-          <section className="bg-bg-elevated border border-border rounded-xl p-6 space-y-6">
-            <h2 className="flex items-center gap-2 font-medium">
-              <Database size={20} className="text-accent" />
-              Dados e Privacidade
-            </h2>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 bg-bg border border-border rounded-lg">
-                <div>
-                  <p className="font-medium">Local do banco de dados</p>
-                  <p className="text-sm text-muted font-mono">%APPDATA%\\Letra\\letra.db</p>
-                </div>
-                <Button variant="ghost" size="sm">Abrir pasta</Button>
-              </div>
-
-              <div className="flex items-center justify-between p-4 bg-bg border border-border rounded-lg">
-                <div>
-                  <p className="font-medium">Backup automático</p>
-                  <p className="text-sm text-muted">Mantém últimas 7 cópias diárias</p>
-                </div>
-                <Button variant="ghost" size="sm">Ver backups</Button>
-              </div>
-
-              <div className="flex items-center justify-between p-4 bg-bg border border-border rounded-lg">
-                <div>
-                  <p className="font-medium">Logs de diagnóstico</p>
-                  <p className="text-sm text-muted">Últimos 30 dias</p>
-                </div>
-                <Button variant="ghost" size="sm">Copiar diagnóstico</Button>
-              </div>
-
-              <Toggle
-                label="Enviar relatórios de erro anônimos"
-                checked={false}
-                onChange={() => {}}
-                description="Ajuda a melhorar o Letra (nunca inclui caminhos ou nomes de fontes)"
-              />
-            </div>
-          </section>
-
-          {/* Sobre */}
-          <section className="bg-bg-elevated border border-border rounded-xl p-6 space-y-6">
-            <h2 className="flex items-center gap-2 font-medium">
-              <Info size={20} className="text-accent" />
-              Sobre o Letra
-            </h2>
-
-            <div className="space-y-4">
-              <div className="flex items-center gap-4 p-4 bg-bg border border-border rounded-lg">
-                <div className="w-16 h-16 rounded-xl bg-accent/10 flex items-center justify-center">
-                  <Wrench size={32} className="text-accent" />
-                </div>
-                <div>
-                  <p className="font-semibold">Letra v0.1.0 (Fase 0)</p>
-                  <p className="text-sm text-muted">Gerenciador, editor e conversor de fontes para Windows</p>
-                  <p className="text-xs text-subtle mt-1">Feito por CrispyPixel · Tauri 2 + React + Rust</p>
-                </div>
-              </div>
-
-              <div className="flex gap-3">
-                <Button variant="outline" onClick={() => {}}>
-                  <ExternalLink size={16} className="mr-2" />
-                  GitHub
-                </Button>
-                <Button variant="outline" onClick={() => {}}>
-                  <ExternalLink size={16} className="mr-2" />
-                  Documentação
-                </Button>
-                <Button variant="outline" onClick={() => {}}>
-                  <Wrench size={16} className="mr-2" />
-                  Verificar atualizações
-                </Button>
-              </div>
-
-              <div className="pt-4 border-t border-border text-sm text-muted">
-                <p>Licenças de terceiros: Tauri, React, Rust crates, fontTools (Python)</p>
-                <p className="mt-1">O Letra não coleta dados pessoais. Funciona 100% offline.</p>
-              </div>
-            </div>
+          <section className="card">
+            <h2>Sobre</h2>
+            <p className="muted">Letra — gerenciador de fontes para Windows. Funciona offline e nunca altera seus arquivos de fonte.</p>
           </section>
         </div>
-      </div>
-    </div>
-  )
-}
-
-function FolderRow({ path, count, watching }: { path: string; count: number; watching: boolean }) {
-  return (
-    <div className="flex items-center justify-between p-3 bg-bg border border-border rounded-lg">
-      <div className="flex-1 min-w-0">
-        <p className="font-mono text-sm truncate">{path}</p>
-        <p className="text-xs text-muted">{count} fontes</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className={clsx('px-2 py-0.5 text-xs rounded-full', watching ? 'bg-success-muted text-success' : 'bg-muted text-muted')}>
-          {watching ? 'Observando' : 'Parado'}
-        </span>
-        <Button variant="ghost" size="sm">Remover</Button>
       </div>
     </div>
   )

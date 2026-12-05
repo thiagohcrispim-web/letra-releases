@@ -47,6 +47,7 @@ windows = { version = "0.58", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
   "Win32_Security",
+  "Win32_System_Diagnostics_ToolHelp",
 ] }
 
 # Utilitários
@@ -71,6 +72,7 @@ opener = "0.6"
 # Sidecar
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["full"] }
+tauri-plugin-autostart = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
