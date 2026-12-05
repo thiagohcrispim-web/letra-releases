@@ -213,6 +213,33 @@ impl Default for SidecarManager {
     }
 }
 
+// Executado somente nos workers de indexação. Nunca escrever no arquivo original.
+pub fn normalize_for_indexing(source: &std::path::Path) -> Result<Vec<u8>> {
+    use std::os::windows::process::CommandExt;
+    let manager = SidecarManager::new()?;
+    let temporary = tempfile::tempdir()?;
+    let target = temporary.path().join("normalized.sfnt");
+    let input = serde_json::json!({"input": source, "output": target}).to_string();
+    // Saída em arquivo: um pipe que ninguém lê durante a espera pode encher e travar o processo.
+    let log_path = temporary.path().join("stderr.txt");
+    let mut child = std::process::Command::new(&manager.sidecar_path)
+        .creation_flags(0x08000000).args(["normalize", "--input", &input])
+        .stdout(Stdio::null()).stderr(std::fs::File::create(&log_path)?).spawn().context("Falha ao descomprimir fonte web")?;
+    let started = std::time::Instant::now();
+    while child.try_wait()?.is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill(); let _ = child.wait();
+            anyhow::bail!("Tempo limite ao descomprimir fonte web");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let status = child.wait()?;
+    anyhow::ensure!(status.success(), "Falha ao descomprimir fonte web: {}", std::fs::read_to_string(&log_path).unwrap_or_default().trim());
+    anyhow::ensure!(std::fs::metadata(&target)?.len() <= 128*1024*1024, "Fonte descomprimida excede 128 MB");
+    Ok(std::fs::read(target)?)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,29 +273,3 @@ mod tests {
     }
 }
 
-
-// Executado somente nos workers de indexação. Nunca escrever no arquivo original.
-pub fn normalize_for_indexing(source: &std::path::Path) -> Result<Vec<u8>> {
-    use std::os::windows::process::CommandExt;
-    let manager = SidecarManager::new()?;
-    let temporary = tempfile::tempdir()?;
-    let target = temporary.path().join("normalized.sfnt");
-    let input = serde_json::json!({"input": source, "output": target}).to_string();
-    // Saída em arquivo: um pipe que ninguém lê durante a espera pode encher e travar o processo.
-    let log_path = temporary.path().join("stderr.txt");
-    let mut child = std::process::Command::new(&manager.sidecar_path)
-        .creation_flags(0x08000000).args(["normalize", "--input", &input])
-        .stdout(Stdio::null()).stderr(std::fs::File::create(&log_path)?).spawn().context("Falha ao descomprimir fonte web")?;
-    let started = std::time::Instant::now();
-    while child.try_wait()?.is_none() {
-        if started.elapsed() > std::time::Duration::from_secs(30) {
-            let _ = child.kill(); let _ = child.wait();
-            anyhow::bail!("Tempo limite ao descomprimir fonte web");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let status = child.wait()?;
-    anyhow::ensure!(status.success(), "Falha ao descomprimir fonte web: {}", std::fs::read_to_string(&log_path).unwrap_or_default().trim());
-    anyhow::ensure!(std::fs::metadata(&target)?.len() <= 128*1024*1024, "Fonte descomprimida excede 128 MB");
-    Ok(std::fs::read(target)?)
-}

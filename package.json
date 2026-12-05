@@ -1,6 +1,7 @@
 {
   "name": "letra",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
+  "license": "UNLICENSED",
   "description": "Gerenciador, editor e conversor de fontes para Windows — CrispyPixel",
   "type": "module",
   "scripts": {

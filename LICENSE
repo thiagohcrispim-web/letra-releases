@@ -1,0 +1,15 @@
+Letra — Licença de uso proprietária
+Copyright (c) 2026 Thiago Crispim. Todos os direitos reservados.
+
+Este software, incluindo o código, o instalador, os ícones e a documentação, é de
+propriedade exclusiva do autor. É uma versão ALPHA, em teste.
+
+1. O uso é permitido apenas a pessoas e empresas autorizadas pelo autor.
+2. É proibido copiar, modificar, distribuir, sublicenciar, vender ou fazer engenharia
+   reversa, total ou parcialmente, sem autorização por escrito do autor.
+3. O software é fornecido "no estado em que se encontra", sem garantia de qualquer tipo.
+   O autor não se responsabiliza por perdas ou danos decorrentes do uso.
+4. O Letra não altera nem apaga os arquivos de fonte do usuário. As licenças das fontes
+   gerenciadas, baixadas ou convertidas continuam valendo e são responsabilidade do usuário.
+5. Componentes de terceiros (Tauri, fontTools, paper.js e outros) seguem as próprias
+   licenças de código aberto.

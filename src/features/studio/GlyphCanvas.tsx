@@ -227,7 +227,6 @@ export function GlyphCanvas({ metrics, path, advance, readOnly, onChange }: Prop
       api.current = null
     }
     // A fonte (métricas) define a cena; trocar de glifo usa load() abaixo.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [metrics])
 
   // Glifo novo, desfazer/refazer ou colar: recarrega o contorno sem recriar a cena.

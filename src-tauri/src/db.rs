@@ -74,9 +74,6 @@ impl Database {
     pub async fn audit_import(&self, source: String, archive_path: Option<String>, imported: i64, ignored: i64) -> Result<()> {
         self.with_connection(move |conn| { conn.execute("INSERT INTO import_audit(source,archive_path,imported_count,ignored_count) VALUES(?,?,?,?)", params![source,archive_path,imported,ignored])?; Ok(()) }).await
     }
-    pub async fn audit_online_import(&self, source: String, variant: String, file_path: String, result: String, license_hint: String, official_url: String) -> Result<()> {
-        self.with_connection(move |conn| { conn.execute("INSERT INTO import_audit(source,archive_path,imported_count,ignored_count,variant,file_path,result,license_hint,official_url) VALUES(?,NULL,?,?,?,?,?,?,?)", params![source, if result == "imported" { 1 } else { 0 }, if result == "already_imported" { 1 } else { 0 }, variant, file_path, result, license_hint, official_url])?; Ok(()) }).await
-    }
     pub async fn import_history(&self, source: String) -> Result<Vec<serde_json::Value>> {
         self.with_connection(move |conn| {
             let mut stmt = conn.prepare("SELECT source,archive_path,imported_count,ignored_count,variant,file_path,result,license_hint,official_url,created_at FROM import_audit WHERE source=? ORDER BY id DESC LIMIT 50")?;
@@ -129,7 +126,7 @@ impl Database {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let conn = conn.blocking_lock();
-            f(&*conn)
+            f(&conn)
         }).await?
     }
 
@@ -305,7 +302,7 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT family FROM faces WHERE status = 'ok' ORDER BY family"
             )?;
-            let rows = stmt.query_map([], |row| Ok(row.get::<_, String>(0)?))?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         }).await
     }
@@ -351,7 +348,7 @@ impl Database {
     pub async fn search_face_ids(&self, query: String) -> Result<Vec<i64>> {
         let fts_query = fts_query(&query);
         if fts_query.is_empty() { return Ok(Vec::new()); }
-        let like = format!("%{}%", query.trim().replace('%', "").replace('_', ""));
+        let like = format!("%{}%", query.trim().replace(['%', '_'], ""));
         self.with_connection(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT rowid FROM faces_fts WHERE faces_fts MATCH ?1

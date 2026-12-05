@@ -1,10 +1,10 @@
 [package]
 name = "letra"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "Gerenciador, editor e conversor de fontes para Windows — CrispyPixel"
 authors = ["Thiago Crispim <thiago@crispypixel.com>"]
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "LicenseRef-Proprietary"
 repository = "https://github.com/thiagohcrispim-web/letra"
 
 
@@ -25,7 +25,6 @@ tauri-plugin-os = "2"
 # Serialização
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_bytes = "0.11"
 
 # Banco de dados
 rusqlite = { version = "0.32", features = ["bundled", "chrono", "uuid", "rusqlite-macros"] }
@@ -35,8 +34,6 @@ uuid = { version = "1.0", features = ["serde", "v4", "v7"] }
 # Fontes
 skrifa = "0.6"
 read-fonts = { version = "0.6", features = ["traversal"] }
-write-fonts = "0.6"
-font-types = "0.6"
 # fontspector = "0.6"  -- não existe, remover quando precisar
 
 # Windows API
@@ -54,7 +51,6 @@ windows = { version = "0.58", features = [
 
 # Utilitários
 anyhow = "1.0"
-thiserror = "1.0"
 tracing = { version = "0.1", features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
 rayon = "1.10"
@@ -66,9 +62,6 @@ directories = "5.0"
 url = "2.0"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "blocking"] }
 base64 = { version = "0.22", features = ["std"] }
-csscolorparser = "0.3"
-tiny-skia = "0.8"
-kurbo = "0.9"
 opener = "0.6"
 
 # Sidecar

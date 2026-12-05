@@ -28,7 +28,8 @@ export const Slider = forwardRef<HTMLInputElement, SliderProps>(
     },
     ref
   ) => {
-    const sliderId = useId()
+    const autoId = useId()
+    const sliderId = id ?? autoId
     const trackId = `${sliderId}-track`
     const labelId = label ? `${sliderId}-label` : undefined
     const valueId = showValue ? `${sliderId}-value` : undefined

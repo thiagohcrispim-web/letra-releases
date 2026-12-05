@@ -229,7 +229,7 @@ pub(crate) fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
         match read_fonts::FileRef::new(bytes).context("Arquivo de fonte inválido")? {
             read_fonts::FileRef::Font(font)=>faces.push(parse_face(font,0)?),
             read_fonts::FileRef::Collection(collection)=>{
-                for index in 0..collection.len(){faces.push(parse_face(collection.get(index as u32)?,index as i32)?);}
+                for index in 0..collection.len(){faces.push(parse_face(collection.get(index)?,index as i32)?);}
             }
         }
         anyhow::ensure!(!faces.is_empty(),"Arquivo sem faces");

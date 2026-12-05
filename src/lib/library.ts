@@ -1,6 +1,6 @@
 import type { FamilyGroup, FontFace } from './store'
 
-type IndexedFace = Omit<FontFace, 'scripts' | 'axes' | 'features' | 'active'> & {
+export type IndexedFace = Omit<FontFace, 'scripts' | 'axes' | 'features' | 'active'> & {
   scripts: string; axesJson: string; featuresJson: string; favorite: boolean
 }
 

@@ -107,7 +107,7 @@ pub fn clipboard_svg() -> Result<Option<String>, String> {
         // 1) Texto que contenha <svg (Illustrator: "Copiar como código SVG", ou editores de texto).
         if formats.contains(&CF_UNICODETEXT) {
             if let Some(b) = read_bytes(CF_UNICODETEXT) {
-                let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+                let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&u| u != 0).collect();
                 let text = String::from_utf16_lossy(&units);
                 if text.contains("<svg") { return Some(text); }
             }

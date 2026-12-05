@@ -140,7 +140,10 @@ pub async fn import_files(db: &Database, folder: &Path, files: Vec<PathBuf>, sou
     for f in &files { db.set_font_origin(f.to_string_lossy().into_owned(), source.into(), license.into()).await?; }
     let parsed = tokio::task::spawn_blocking(move || files.iter().map(|p| crate::indexer::parse_file(folder_id, p)).collect::<Vec<_>>()).await?;
     let paths: Vec<String> = parsed.iter().filter(|p| p.error.is_none()).map(|p| p.path.clone()).collect();
+    let ignored = (parsed.len() - paths.len()) as i64;
     crate::indexer::persist_files(db, parsed).await?;
+    // Histórico de importações (aba Online / DaFont).
+    db.audit_import(source.to_string(), Some(folder.to_string_lossy().into_owned()), paths.len() as i64, ignored).await?;
     db.with_connection(move |conn| {
         let mut out = Vec::new();
         let mut stmt = conn.prepare("SELECT fa.id FROM faces fa JOIN files f ON f.id = fa.file_id WHERE f.path = ?")?;

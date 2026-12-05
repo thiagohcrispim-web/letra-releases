@@ -12,12 +12,13 @@ import { Converter } from '@features/converter/Converter'
 import { Settings } from '@features/settings/Settings'
 import { useStore, type IndexingStatus } from '@lib/store'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
-import { groupIndexedFaces } from '@lib/library'
+import { groupIndexedFaces, type IndexedFace } from '@lib/library'
+import type { Folder } from '@lib/store'
 
 async function loadLibrary() {
   const [rows, folders, entries] = await Promise.all([
-    invokeSafe<any[]>(COMMANDS.list_library_faces),
-    invokeSafe<any[]>(COMMANDS.list_folders),
+    invokeSafe<IndexedFace[]>(COMMANDS.list_library_faces),
+    invokeSafe<Folder[]>(COMMANDS.list_folders),
     invokeSafe<Array<{ face_id: number; active: boolean; pinned: boolean }>>(COMMANDS.list_activation_entries),
     useStore.getState().refreshCollections(),
     useStore.getState().refreshTags(),

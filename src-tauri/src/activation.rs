@@ -432,8 +432,7 @@ mod tests {
             *(data.0 as *mut bool) = true;
             0
         }
-        let mut query = LOGFONTW::default();
-        query.lfCharSet = DEFAULT_CHARSET;
+        let mut query = LOGFONTW { lfCharSet: DEFAULT_CHARSET, ..Default::default() };
         for (i, c) in "LetraProbe9F32C1".encode_utf16().enumerate() {
             query.lfFaceName[i] = c;
         }
