@@ -1,6 +1,6 @@
 [package]
 name = "letra"
-version = "0.1.0-alpha.1"
+version = "0.2.0-alpha.1"
 description = "Gerenciador, editor e conversor de fontes para Windows — CrispyPixel"
 authors = ["Thiago Crispim <thiago@crispypixel.com>"]
 edition = "2021"
