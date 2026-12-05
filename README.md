@@ -3,7 +3,7 @@
 > **Gerenciador, editor e conversor de fontes para Windows** — feito por um designer para designers.
 > Um produto **CrispyPixel**.
 
-**Estado atual:** protótipo em validação. A lista abaixo apresenta objetivos do produto, não funcionalidades integralmente entregues. Consulte [a validação da Fase 1](VALIDACAO_FASE1.md) para resultados e pendências.
+**Estado atual:** protótipo em validação. A lista abaixo apresenta objetivos do produto, não funcionalidades integralmente entregues. Consulte [a validação da Fase 1](docs/validacao/VALIDACAO_FASE1.md) para resultados e pendências.
 
 **A frase do produto:** *"Suas fontes, na mão."*
 

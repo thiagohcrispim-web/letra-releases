@@ -1,4 +1,4 @@
-> Revisão de 28/11/2026: este é um relato histórico de implementação. O estado verificado, as correções e as pendências estão em [VALIDACAO_FASE1.md](VALIDACAO_FASE1.md). A Fase 1 ainda não está homologada nos aplicativos Adobe.
+> Revisão de 28/11/2026: este é um relato histórico de implementação. O estado verificado, as correções e as pendências estão em [VALIDACAO_FASE1.md](../validacao/VALIDACAO_FASE1.md). A Fase 1 ainda não está homologada nos aplicativos Adobe.
 
 # Letra — Resumo da Fase 1 (Ativação de Fontes)
 

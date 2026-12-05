@@ -29,3 +29,9 @@ webview2loader.dll
 *.log
 src-tauri/*_output.txt
 validation-profile/
+
+# Pastas locais organizadas
+logs/
+ferramentas/
+segredos/
+builds/

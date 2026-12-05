@@ -91,12 +91,12 @@ npm run lint                                      # 0 erros esperados
 
 ## Estado das fases
 - Fase 0 — feita.
-- Fase 1 — pronta neste PC (ver VALIDACAO_ADOBE.md). Pendente: instalador em máquina limpa
+- Fase 1 — pronta neste PC (ver docs/validacao/VALIDACAO_ADOBE.md). Pendente: instalador em máquina limpa
   e limpeza de registros após encerramento forçado.
-- Fase 2 — funcional (ver VALIDACAO_FASE2.md). Pendente: benchmark de 10 mil fontes < 30 s.
+- Fase 2 — funcional (ver docs/validacao/VALIDACAO_FASE2.md). Pendente: benchmark de 10 mil fontes < 30 s.
 - Fases 3–9 — só esqueleto. Próxima: Fase 3.
 
-Relatórios atuais: VALIDACAO_*.md. RESUMO_FASE1.md e TEST_SUMMARY.md são históricos.
+Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 
 ## Como testar manualmente (Fases 1 e 2)
 1. `npm run tauri dev` — abre o app

@@ -16,7 +16,7 @@ fn google_fonts_key() -> Result<String, String> {
     if let Ok(key) = std::env::var("GOOGLE_FONTS_API_KEY") { return Ok(key); }
     #[cfg(debug_assertions)]
     {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../GOOGLE DEV API KEY.txt");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../segredos/GOOGLE DEV API KEY.txt");
         if let Ok(key) = std::fs::read_to_string(path) {
             let key = key.trim().to_string();
             if !key.is_empty() { return Ok(key); }

@@ -1,8 +1,8 @@
-﻿> Atualização: a homologação Adobe e o ciclo real de pin foram concluídos. Consulte VALIDACAO_ADOBE.md. As pendências Adobe descritas abaixo são o registro histórico anterior à homologação. Distribuição em máquina limpa continua pendente.
+﻿> Atualização: a homologação Adobe e o ciclo real de pin foram concluídos. Consulte VALIDACAO_ADOBE.md (nesta pasta). As pendências Adobe descritas abaixo são o registro histórico anterior à homologação. Distribuição em máquina limpa continua pendente.
 
 # Validação da Fase 1 — 28/11/2026
 
-A revisão confirmou e corrigiu falhas no núcleo de ativação, integrou o fluxo mínimo da tela Ativação e corrigiu o sidecar. **A Fase 1 permanece sem homologação no Photoshop, Illustrator e InDesign.** Este relatório substitui, como evidência atual, as afirmações de conclusão em RESUMO_FASE1.md e TEST_SUMMARY.md.
+A revisão confirmou e corrigiu falhas no núcleo de ativação, integrou o fluxo mínimo da tela Ativação e corrigiu o sidecar. **A Fase 1 permanece sem homologação no Photoshop, Illustrator e InDesign.** Este relatório substitui, como evidência atual, as afirmações de conclusão em docs/historico/RESUMO_FASE1.md e TEST_SUMMARY.md.
 
 ## Correções realizadas
 
@@ -32,7 +32,7 @@ Referência das flags: [AddFontResourceExW](https://learn.microsoft.com/en-us/wi
 | npm test | 6 testes passaram: ativação/pin e dois testes de renderização inicial do Toggle e do shell com a biblioteca |
 | npm run lint | Falha preexistente: ESLint 9 sem eslint.config.js/mjs/cjs |
 
-Logs: validation-frontend-tests.log, validation-typescript.log, src-tauri/validation-tests.log, src-tauri/validation-build.log, src-tauri/validation-release.log, sidecar/validation-script.log, sidecar/validation-packaged.log, sidecar/build-validation.log e validation-lint.log.
+Logs (hoje movidos para a pasta logs/, fora do git): validation-frontend-tests.log, validation-typescript.log, src-tauri/validation-tests.log, src-tauri/validation-build.log, src-tauri/validation-release.log, sidecar/validation-script.log, sidecar/validation-packaged.log, sidecar/build-validation.log e validation-lint.log.
 
 O teste de ativação usa uma fonte sintética própria, LetraProbe9F32C1, e inicia outro processo Windows para executar EnumFontFamiliesExW. Confere ausência inicial, visibilidade durante a ativação, referência compartilhada, ausência após desativação, restauração do pin em duas instâncias sucessivas, limpeza no encerramento e falha de fonte inválida. Também confere rollback se o banco rejeitar a ativação. Não utiliza Arial, Verdana ou fontes previamente instaladas.
 

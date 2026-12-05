@@ -1,4 +1,4 @@
-> Relato histórico não revalidado: as afirmações abaixo sobre MSI/NSIS, tamanho e teste do portátil não constituem evidência atual. Consulte [VALIDACAO_FASE1.md](VALIDACAO_FASE1.md) para os resultados reproduzíveis de 28/11/2026.
+> Relato histórico não revalidado: as afirmações abaixo sobre MSI/NSIS, tamanho e teste do portátil não constituem evidência atual. Consulte [VALIDACAO_FASE1.md](../validacao/VALIDACAO_FASE1.md) para os resultados reproduzíveis de 28/11/2026.
 
 # Letra Phase 1 Test Summary
 
