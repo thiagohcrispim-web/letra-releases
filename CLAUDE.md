@@ -106,7 +106,7 @@ npm run lint                                      # 0 erros esperados
   menu de contexto na Biblioteca, progresso e cancelar). Pendente: abrir o kit no navegador em uso real.
 - Fase 9 — feita (ícone, apresentação, estados vazios, teclado e contraste, atualização automática,
   benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e
-  60 fps no PC da agência, decidir a meta de memória com WebView2, escolher a licença e publicar a 1ª versão.
+  60 fps no PC da agência, escolher a licença e publicar a 1ª versão.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

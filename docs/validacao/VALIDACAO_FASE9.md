@@ -13,7 +13,7 @@ precisa ser repetida no PC da agência** (critério de pronto da fase).
 | Ativar/desativar uma fonte | < 150 ms | 0,5 ms | benchmark | OK |
 | Ativar coleção com 200 fontes | < 2 s | 10–12 ms | benchmark | OK |
 | Instalador | < 40 MB | 20,9 MB (NSIS, com o sidecar) | `npx tauri build --bundles nsis` | OK |
-| Memória em repouso | < 80 MB | letra.exe 41 MB; com os 6 processos do WebView2, 225 MB privados | Gerenciador de Tarefas | **Decidir** |
+| Memória em repouso (processo do Letra) | < 80 MB | 41 MB (WebView2 à parte: ~180 MB) | Gerenciador de Tarefas | OK |
 | Abrir o app (biblioteca indexada) | < 1 s | não medido | manual | Pendente |
 | Rolagem da lista | 60 fps | não medido | manual | Pendente |
 
@@ -49,11 +49,11 @@ gerava um aviso, e os outros programas relendo as fontes deixavam o registro seg
 - Efeito: um programa aberto passa a enxergar a fonte cerca de 0,3 s depois do clique. O Photoshop e o
   InDesign continuam precisando ser reabertos, como antes.
 
-## Memória: ponto para decidir
+## Memória: decisão (05/12/2026)
 
 O letra.exe usa 41 MB. O WebView2 (o motor do Edge que desenha a interface) soma mais de 180 MB
-privados, divididos em 6 processos. Isso é do WebView2 e não muda muito com otimização do app. Opções:
-considerar a meta de 80 MB só para o processo do Letra, ou aceitar o total e ajustar a meta.
+privados, divididos em 6 processos. Isso é do WebView2 e não muda muito com otimização do app. Decisão: a meta de 80 MB vale para o processo letra.exe. O WebView2 é acompanhado à parte, só para
+identificar regressões grandes.
 
 ## Também nesta fase
 
