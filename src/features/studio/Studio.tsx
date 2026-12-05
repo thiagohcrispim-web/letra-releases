@@ -66,7 +66,7 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
 
   return (
     <div className="page">
-      <div className="page__head"><h1>Letra Studio</h1></div>
+      <div className="page__head"><h1>Studio</h1></div>
       <div className="page__body">
         <div className="page__inner">
           {error && <p className="muted" role="alert" style={{ color: 'var(--color-danger)' }}>{error}</p>}

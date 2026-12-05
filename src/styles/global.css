@@ -16,6 +16,8 @@ html {
 
 body {
   font-family: var(--font-ui);
+  font-feature-settings: 'cv11', 'ss01';
+  letter-spacing: var(--tracking-ui);
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   color: var(--color-fg);

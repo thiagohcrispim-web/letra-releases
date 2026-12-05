@@ -1,13 +1,13 @@
 import { markHintSeen } from '@lib/hints'
-import { ConverterSheet } from '@features/converter/ConverterSheet'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { AlertTriangle, ChevronRight, Grid, List, Maximize2, Search, Settings, SlidersHorizontal, X } from 'lucide-react'
+import { ChevronRight, Globe, Grid, List, Maximize2, Plus, Search, Settings, SlidersHorizontal, X } from 'lucide-react'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { CommandPalette } from './CommandPalette'
 import { UpdateNotice } from './UpdateNotice'
 import { FamilyPanel } from '@features/library/FamilyPanel'
+import { Tabs } from './Tabs'
 import './layout.css'
 
 const VIEWS = [
@@ -28,6 +28,12 @@ export function Layout() {
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
   const onLibrary = location.pathname === '/'
+  const converterOpen = useStore((s) => s.converterOpen)
+  useEffect(() => {
+    if (!converterOpen) return
+    useStore.setState({ converterOpen: false })
+    navigate('/converter')
+  }, [converterOpen, navigate])
 
   const handleThemeToggle = () => {
     const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'
@@ -74,34 +80,43 @@ export function Layout() {
 
       <main id="conteudo" tabIndex={-1} className="app-main">
         <header className="app-header">
-          <div className="app-search">
-            <Search size={16} aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              value={searchQuery}
-              onChange={(event) => {
-                useStore.getState().setSearchQuery(event.target.value)
-                if (!onLibrary) navigate('/')
-              }}
-              placeholder="Buscar fontes"
-              aria-label="Buscar fontes (Ctrl+F)"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button type="button" className="app-search__filter tip" data-tip="Filtros" aria-label="Filtros" aria-pressed={filtersOpen}
-              onClick={() => { useStore.setState({ filtersOpen: !filtersOpen }); if (!onLibrary) navigate('/') }}>
-              <SlidersHorizontal size={16} aria-hidden="true" />
-            </button>
-          </div>
+          <Tabs />
           <span className="app-header__spacer" />
           {onLibrary && (
-            <div className="app-views" role="group" aria-label="Modo de visualização">
-              {VIEWS.map(({ mode, icon: Icon, label }) => (
-                <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => useStore.getState().setViewMode(mode)}>
-                  <Icon size={14} aria-hidden="true" /> {label}
-                </button>
-              ))}
+            <>
+              <button type="button" className="app-link" onClick={() => navigate(`/online?tab=all&q=${encodeURIComponent(searchQuery)}`)}>
+                <Globe size={15} aria-hidden="true" /> Online
+              </button>
+              <div className="app-views" role="group" aria-label="Modo de visualização">
+                {VIEWS.map(({ mode, icon: Icon, label }) => (
+                  <button key={mode} type="button" aria-pressed={viewMode === mode} aria-label={label} title={label} onClick={() => useStore.getState().setViewMode(mode)}>
+                    <Icon size={14} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {(onLibrary || location.pathname === '/online') && (
+            <div className="app-search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                ref={searchRef}
+                type="search"
+                value={searchQuery}
+                onChange={(event) => {
+                  useStore.getState().setSearchQuery(event.target.value)
+                  if (!onLibrary) navigate('/')
+                }}
+                placeholder="Buscar no Gerenciador"
+                aria-label="Buscar fontes (Ctrl+F)"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {!searchQuery && <span className="num" aria-hidden="true">Ctrl F</span>}
+              <button type="button" className="app-search__filter tip" data-tip="Filtros" aria-label="Filtros" aria-pressed={filtersOpen}
+                onClick={() => { useStore.setState({ filtersOpen: !filtersOpen }); if (!onLibrary) navigate('/') }}>
+                <SlidersHorizontal size={15} aria-hidden="true" />
+              </button>
             </div>
           )}
         </header>
@@ -116,7 +131,7 @@ export function Layout() {
             )}
             <Outlet />
           </div>
-          {rightPanelOpen && (
+          {rightPanelOpen && onLibrary && (
             <aside className="app-panel" aria-label="Painel da fonte">
               <FamilyPanel />
             </aside>
@@ -125,7 +140,6 @@ export function Layout() {
 
         <AdobeHint />
         <CommandPalette />
-        <ConverterSheet />
         <UpdateNotice />
       </main>
     </div>
@@ -136,13 +150,12 @@ export function Layout() {
 function Sidebar() {
   const expanded = useStore((s) => s.collectionsExpanded)
   const collections = useStore((s) => s.collections)
-  const location = useLocation()
   const navigate = useNavigate()
   const setExpanded = (value: boolean) => useStore.setState({ collectionsExpanded: value })
 
   return (
     <nav className="side" aria-label="Navegação principal">
-      <button type="button" className="side-logo" onClick={() => navigate('/')} aria-label="Letra - Início">Letra</button>
+      <button type="button" className="side-logo" onClick={() => navigate('/')} aria-label="Letra - Início">Letra<span className="side-logo__dot">.</span></button>
 
       <button type="button" className="side-head" aria-expanded={!expanded} onClick={() => setExpanded(false)}>
         <span>Biblioteca</span>
@@ -161,13 +174,7 @@ function Sidebar() {
         </div>
       )}
 
-      {!expanded && (
-        <>
-          <div className="side-head side-head--gap side-head--static">Descobrir</div>
-          <SideItem label="Online" current={location.pathname.startsWith('/online')} onClick={() => navigate('/online')} />
-          <span className="side-spacer" />
-        </>
-      )}
+      {!expanded && <span className="side-spacer" />}
 
       <SideFooter />
     </nav>
@@ -267,7 +274,7 @@ function AllCollections() {
         {manualShown.map((c) => <CollectionItem key={c.id} collection={c} />)}
         {smartShown.length + manualShown.length === 0 && <p className="side-note">{q ? 'Nenhuma coleção com esse nome' : 'Nenhuma coleção ainda'}</p>}
       </div>
-      <button type="button" className="side-item side-item--accent" onClick={() => navigate('/collections')}>+ Nova coleção</button>
+      <button type="button" className="side-item side-item--muted" onClick={() => navigate('/collections')}><Plus size={14} aria-hidden="true" /> Nova coleção</button>
     </div>
   )
 }
@@ -316,36 +323,24 @@ function CollectionItem({ collection: c }: { collection: Collection }) {
   )
 }
 
-/** Rodapé da lateral: leitura em andamento, avisos (só quando há) e Ajustes. */
+/** Rodapé da lateral: leitura em andamento e Ajustes (os avisos moram na aba Saúde). */
 function SideFooter() {
   const indexing = useStore((s) => s.indexing)
   const location = useLocation()
   const navigate = useNavigate()
   const running = indexing?.running ?? false
   const pct = running && indexing && indexing.total_files > 0 ? Math.round((indexing.processed_files / indexing.total_files) * 100) : 0
-  const [warnings, setWarnings] = useState(0)
-
-  // Duplicadas e corrompidas: recontadas ao abrir e ao fim de cada leitura.
-  useEffect(() => {
-    if (running) return
-    invokeSafe<{ warnings: number }>(COMMANDS.get_library_summary).then((s) => setWarnings(s.warnings)).catch(() => {})
-  }, [running])
 
   return (
     <div className="side-footer">
       {running && (
         <div className="side-progress" aria-live="polite">
-          <span>Lendo fontes… {pct}%</span>
+          <span>Lendo fontes… <span className="num">{pct}%</span></span>
           <span className="side-progress__bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
         </div>
       )}
-      {warnings > 0 && (
-        <button type="button" className="side-item side-item--warn" aria-current={location.pathname === '/health' ? 'page' : undefined} onClick={() => navigate('/health')}>
-          <AlertTriangle size={16} aria-hidden="true" /> {warnings.toLocaleString('pt-BR')} {warnings === 1 ? 'aviso' : 'avisos'}
-        </button>
-      )}
       <button type="button" className="side-item side-item--muted" aria-current={location.pathname === '/settings' ? 'page' : undefined} onClick={() => navigate('/settings')}>
-        <Settings size={16} aria-hidden="true" /> Ajustes
+        <Settings size={15} aria-hidden="true" /> <span className="side-item__name">Ajustes</span> <span className="kbd" title="Paleta de comandos">Ctrl K</span>
       </button>
     </div>
   )

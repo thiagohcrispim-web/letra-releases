@@ -29,8 +29,7 @@
 .side-dot { transition: background 200ms ease, box-shadow 200ms ease, transform 300ms var(--ease-spring); }
 .side-dot-btn:active .side-dot { transform: scale(1.5); }
 
-/* Folha do conversor e vista do Studio. */
-.cv-sheet { animation: cv-up var(--dur-spring) var(--ease-spring); }
+/* Vista do Studio. */
 .sv { animation: m-fade 220ms var(--ease-out); }
 @keyframes m-fade { from { opacity: 0; } }
 

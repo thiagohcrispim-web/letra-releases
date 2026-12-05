@@ -3,15 +3,18 @@ import { useStore } from '@lib/store'
 
 export type HealthKind = 'duplicate' | 'conflict' | 'corrupt' | 'missing'
 
-interface Lists {
-  duplicates: { items: { path: string }[] }[]
-  conflicts: { items: { path: string }[] }[]
-  corrupt: { path: string }[]
-  missing: { path: string }[]
+export interface HealthLists {
+  duplicates: { key: string; items: { fileId: number; path: string; mtime: number; size: number; status?: string }[] }[]
+  conflicts: { key: string; items: { faceId: number; path: string; version: string; mtime: number }[] }[]
+  corrupt: { fileId: number; path: string; error: string }[]
+  missing: { faceId: number; fullName: string; path: string; collections: number }[]
+  ignored: { fileId: number; path: string }[]
 }
+type Lists = Pick<HealthLists, 'duplicates' | 'conflicts' | 'corrupt' | 'missing'>
 
 /** Caminho → tipo de aviso, para os selos da lista. */
-export function issuesByPath(data: Lists): Record<string, HealthKind> {
+type Paths = { path: string }
+export function issuesByPath(data: { duplicates: { items: Paths[] }[]; conflicts: { items: Paths[] }[]; corrupt: Paths[]; missing: Paths[] }): Record<string, HealthKind> {
   const out: Record<string, HealthKind> = {}
   for (const g of data.duplicates) for (const f of g.items) out[f.path] = 'duplicate'
   for (const g of data.conflicts) for (const f of g.items) out[f.path] = 'conflict'
@@ -23,7 +26,7 @@ export function issuesByPath(data: Lists): Record<string, HealthKind> {
 /** Recarrega os avisos de saúde (no fim de cada indexação). Falha em silêncio. */
 export async function refreshHealthIssues() {
   try {
-    const data = await invokeSafe<Lists>(COMMANDS.health_lists)
+    const data = await invokeSafe<HealthLists>(COMMANDS.health_lists)
     useStore.setState({ healthIssues: issuesByPath(data) })
   } catch { /* sem núcleo: sem selos */ }
 }
@@ -33,4 +36,61 @@ export const HEALTH_LABEL: Record<HealthKind, { label: string; title: string }> 
   conflict: { label: 'Conflito', title: 'Mesmo nome PostScript de outra fonte com arquivo diferente' },
   corrupt: { label: 'Com erro', title: 'Um dos arquivos não pôde ser lido' },
   missing: { label: 'Faltando', title: 'O arquivo sumiu do disco' },
+}
+
+/** Um arquivo dentro de um aviso. */
+export interface IssueFile { path: string; meta: string; inUse?: boolean }
+/** Ação sugerida de um aviso: um comando do núcleo que nunca apaga arquivo. */
+export interface IssueAction { label: string; command: string; args: Record<string, unknown> }
+export interface Issue {
+  id: string
+  kind: HealthKind
+  /** Nome para o título (família, nome PostScript ou nome do arquivo). */
+  title: string
+  desc: string
+  files: IssueFile[]
+  action?: IssueAction
+}
+
+const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, '')
+const day = (mtime: number) => (mtime > 0 ? new Date(mtime * 1000).toLocaleDateString('pt-BR') : '')
+const folderOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '')
+
+/** A fila da aba Saúde: um aviso por vez, na ordem duplicadas → conflitos → erros → sumidos. */
+export function buildQueue(data: Lists): Issue[] {
+  const out: Issue[] = []
+  for (const g of data.duplicates) {
+    const [keep, ...rest] = g.items
+    if (!keep) continue
+    out.push({
+      id: `dup:${g.key}`, kind: 'duplicate', title: fileName(keep.path),
+      desc: rest.length === 1 ? 'O mesmo arquivo está em duas pastas. A biblioteca usa a cópia mais nova.' : `O mesmo arquivo está em ${rest.length + 1} pastas. A biblioteca usa a cópia mais nova.`,
+      files: g.items.map((f, i) => ({ path: folderOf(f.path), meta: [day(f.mtime), i === 0 ? 'usada' : ''].filter(Boolean).join(' · '), inUse: i === 0 })),
+      action: rest.length === 1 ? { label: 'Esconder a cópia antiga', command: 'ignore_duplicate_file', args: { fileId: rest[0].fileId } } : undefined,
+    })
+  }
+  for (const g of data.conflicts) {
+    out.push({
+      id: `conf:${g.key}`, kind: 'conflict', title: g.key,
+      desc: 'Dois arquivos diferentes com o mesmo nome interno. Ativar os dois faz o InDesign trocar um pelo outro sem avisar.',
+      files: g.items.map((f) => ({ path: f.path, meta: [f.version && `versão ${f.version}`, day(f.mtime)].filter(Boolean).join(' · ') })),
+    })
+  }
+  for (const f of data.corrupt) {
+    out.push({
+      id: `bad:${f.fileId}`, kind: 'corrupt', title: fileName(f.path),
+      desc: 'Este arquivo não pôde ser lido. As outras fontes seguem normais.',
+      files: [{ path: f.path, meta: f.error || 'Erro desconhecido' }],
+      action: { label: 'Esconder da biblioteca', command: 'ignore_duplicate_file', args: { fileId: f.fileId } },
+    })
+  }
+  for (const f of data.missing) {
+    out.push({
+      id: `gone:${f.faceId}`, kind: 'missing', title: f.fullName,
+      desc: 'O arquivo sumiu do disco. Se voltar para o mesmo lugar, a fonte volta sozinha.',
+      files: [{ path: f.path, meta: f.collections ? `está em ${f.collections} ${f.collections === 1 ? 'coleção' : 'coleções'}` : '' }],
+      action: f.collections ? { label: `Tirar de ${f.collections} ${f.collections === 1 ? 'coleção' : 'coleções'}`, command: 'remove_missing_face_references', args: { faceId: f.faceId } } : undefined,
+    })
+  }
+  return out
 }

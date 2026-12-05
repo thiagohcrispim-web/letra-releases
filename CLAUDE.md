@@ -118,6 +118,11 @@ npm run lint                                      # 0 erros esperados
   "Também online" na busca), 3 (Saúde virou Avisos + selos na lista) e 4 (Studio em tela própria com
   Voltar, Conversor como folha) e 5 (molas em src/styles/motion.css, dicas pontuais em
   src/lib/hints.ts) feitas. Falta testar 2–5 no app real.
+- Proposta v2 (aprovada no protótipo, telas 11–14): etapas A (tokens, JetBrains Mono local, logo "Letra.")
+  e B (abas Gerenciador | Conversor | Saúde | Studio com Ctrl+1–4, busca na linha das abas, lateral enxuta)
+  feitas. C (lista com fios, título da vista, menu com atalhos e submenu de coleções, interruptor verde),
+  D (Conversor com presets Para o site / Para o cliente / Personalizado e tela de fim), E (Saúde um aviso por vez
+  com fila) e F (páginas sem cartões) também feitas. Falta testar tudo no app real.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

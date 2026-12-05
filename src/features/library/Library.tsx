@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
-import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight, Tag as TagIcon, Columns, PenTool, RefreshCw, FolderOpen } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
+import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
@@ -10,7 +10,6 @@ import { PreviewText } from './PreviewText'
 import { displayFormat, filterFamilies, hasActiveFilters, representativeFace } from './filtering'
 import { buildRows, groupFamilies, sortFamilies } from './grouping'
 import { TagPicker } from './TagPicker'
-import { FormatBadge } from '@components/Badge'
 import { EmptyState } from '@components/EmptyState'
 import { WindowsBadge } from './WindowsBadge'
 import { SearchX } from 'lucide-react'
@@ -139,11 +138,13 @@ export function Library() {
   const menuRef = useRef<HTMLDivElement>(null)
   // Faces abertas no seletor de tags (null = fechado).
   const [tagIds, setTagIds] = useState<number[] | null>(null)
-  const closeMenu = useCallback(() => setMenu(null), [])
+  const [subOpen, setSubOpen] = useState(false)
+  const closeMenu = useCallback(() => { setMenu(null); setSubOpen(false) }, [])
   useFocusTrap(menuRef, menu !== null, closeMenu)
   const openMenu = (family: FamilyGroup, e: MouseEvent) => {
     e.preventDefault()
     const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
+    setSubOpen(false)
     setMenu({ x: e.clientX, y: e.clientY, ids })
     markHintSeen('context-menu')
   }
@@ -241,34 +242,43 @@ export function Library() {
               const i = items.indexOf(document.activeElement as HTMLElement)
               items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
             }}>
-            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
-            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
-            <button type="button" role="menuitem" onClick={() => {
-              const all = menu.ids.every((id) => useStore.getState().pinnedFaceIds.has(id))
-              menu.ids.filter((id) => useStore.getState().pinnedFaceIds.has(id) === all).forEach((id) => useStore.getState().togglePin(id).catch(console.error))
-              setMenu(null)
-            }}><Pin size={14} aria-hidden="true" /> {menu.ids.every((id) => useStore.getState().pinnedFaceIds.has(id)) ? 'Desafixar' : 'Fixar (volta ativa ao abrir)'}</button>
-            <button type="button" role="menuitem" onClick={() => {
-              setFavorites(menu.ids, !menu.ids.every((id) => favoriteFaceIds.has(id))).catch(console.error); setMenu(null)
-            }}><Star size={14} aria-hidden="true" /> {menu.ids.every((id) => favoriteFaceIds.has(id)) ? 'Tirar dos favoritos' : 'Favoritar'}</button>
-            {collections.length > 0 && <span className="lib-menu__sep" aria-hidden="true" />}
-            {collections.slice(0, 8).map((c) => (
-              <button key={c.id} type="button" role="menuitem" onClick={() => { addIdsToCollection(menu.ids, c.id).catch(console.error); setMenu(null) }}>
-                <FolderPlus size={14} aria-hidden="true" /> Adicionar a “{c.name}”
-              </button>
-            ))}
-            <span className="lib-menu__sep" aria-hidden="true" />
-            <button type="button" role="menuitem" onClick={() => compareFamilies(menu.ids)}><Columns size={14} aria-hidden="true" /> Comparar</button>
-            <button type="button" role="menuitem" onClick={() => { setTagIds(menu.ids); setMenu(null) }}>
-              <TagIcon size={14} aria-hidden="true" /> Tags… <span className="muted">(T)</span>
-            </button>
-            <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
-              <RefreshCw size={14} aria-hidden="true" /> Converter… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
-            </button>
-            <button type="button" role="menuitem" onClick={() => openInStudio(menu.ids)}><PenTool size={14} aria-hidden="true" /> Abrir no Studio</button>
-            <button type="button" role="menuitem" onClick={() => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) }}>
-              <FolderOpen size={14} aria-hidden="true" /> Mostrar na pasta
-            </button>
+            {(() => {
+              const allOn = menu.ids.every((id) => activeFaceIds.has(id))
+              const allPinned = menu.ids.every((id) => useStore.getState().pinnedFaceIds.has(id))
+              const allFav = menu.ids.every((id) => favoriteFaceIds.has(id))
+              const item = (label: ReactNode, run: () => void, key?: string, extra?: Partial<React.ButtonHTMLAttributes<HTMLButtonElement>>) => (
+                <button type="button" role="menuitem" onClick={run} {...extra}>
+                  <span className="lib-menu__label">{label}</span>{key && <span className="num">{key}</span>}
+                </button>
+              )
+              return (
+                <>
+                  {item(allOn ? 'Desativar' : 'Ativar', () => { setFacesActive(menu.ids, !allOn); setMenu(null) }, 'Espaço')}
+                  {item(allPinned ? 'Desafixar' : 'Fixar', () => {
+                    menu.ids.filter((id) => useStore.getState().pinnedFaceIds.has(id) === allPinned).forEach((id) => useStore.getState().togglePin(id).catch(console.error))
+                    setMenu(null)
+                  }, undefined, { title: 'Fixada volta ativa quando o Letra abre' })}
+                  <span className="lib-menu__sep" aria-hidden="true" />
+                  {item(allFav ? 'Tirar dos favoritos' : 'Favoritar', () => { setFavorites(menu.ids, !allFav).catch(console.error); setMenu(null) }, 'F')}
+                  {item('Tags…', () => { setTagIds(menu.ids); setMenu(null) }, 'T')}
+                  {collections.length > 0 && (
+                    <div className="lib-menu__sub" onMouseEnter={() => setSubOpen(true)} onMouseLeave={() => setSubOpen(false)}>
+                      {item('Adicionar à coleção', () => setSubOpen((o) => !o), '›', { 'aria-haspopup': 'menu', 'aria-expanded': subOpen })}
+                      {subOpen && (
+                        <div className="lib-menu lib-menu--sub" role="menu" aria-label="Coleções">
+                          {collections.map((c) => item(c.name, () => { addIdsToCollection(menu.ids, c.id).catch(console.error); setMenu(null) }))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <span className="lib-menu__sep" aria-hidden="true" />
+                  {item('Comparar', () => compareFamilies(menu.ids))}
+                  {item('Converter…', () => sendToConverter(menu.ids), `${menu.ids.length}`)}
+                  {item('Abrir no Studio', () => openInStudio(menu.ids))}
+                  {item('Mostrar na pasta', () => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) })}
+                </>
+              )
+            })()}
           </div>
         </div>
       )}
@@ -277,15 +287,12 @@ export function Library() {
       {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
       {filtersOpen && <FilterChips resultCount={filtered.length} />}
 
-      {(activeCollection || activeSmart) && (
-        <div className="lib-selection" role="status">
-          <span>Mostrando {activeSmart ? 'a coleção inteligente' : 'a coleção'} <strong>{(activeCollection ?? activeSmart)!.name}</strong></span>
-          <button type="button" className="lib-icon" aria-label="Mostrar a biblioteca inteira"
-            onClick={() => activeSmart ? useStore.getState().applySmartCollection(null) : useStore.getState().showCollection(null)}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {families.length > 0 && <ViewTitle
+        name={(activeCollection ?? activeSmart)?.name ?? (filters.activeOnly ? 'Ativas' : filters.favoritesOnly ? 'Favoritas' : sortBy === 'recent' ? 'Recentes' : 'Todas')}
+        count={filtered.length}
+        active={activeFaceIds.size}
+        onClear={(activeCollection || activeSmart) ? () => (activeSmart ? useStore.getState().applySmartCollection(null) : useStore.getState().showCollection(null)) : undefined}
+      />}
 
       {selectedFamilies.length > 1 && (
         <SelectionBar
@@ -422,16 +429,16 @@ function FamilyBadges({ family }: { family: FamilyGroup }) {
   const issues = useStore((s) => s.healthIssues)
   const navigate = useNavigate()
   const issue = family.faces.map((f) => issues[f.filePath]).find(Boolean)
+  const label = [...(family.hasVariable ? ['VAR'] : []), ...formats].join(' · ')
   return (
     <>
       {issue && (
-        <button type="button" className="health-badge" title={`${HEALTH_LABEL[issue].title}. Clique para ver os avisos.`}
+        <button type="button" className="health-dot" title={`${HEALTH_LABEL[issue].title}. Clique para ver na aba Saúde.`}
           onClick={(e) => { e.stopPropagation(); navigate('/health') }}>
-          {HEALTH_LABEL[issue].label}
+          {HEALTH_LABEL[issue].label.toLowerCase()}
         </button>
       )}
-      {family.hasVariable && <FormatBadge format="Variável" />}
-      {formats.map((fmt) => <FormatBadge key={fmt} format={fmt} />)}
+      <span className="num" title="Formato">{label}</span>
     </>
   )
 }
@@ -471,7 +478,7 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick, onDra
           <FamilyBadges family={family} />
           {st.pinned && <Pin size={12} aria-label="Fixada" style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
           <span className="lib-row__sub">
-            {family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}
+            <span className="num">{family.faceCount}</span> {family.faceCount === 1 ? 'estilo' : 'estilos'}
             {st.activeCount > 0 && !st.allActive && <> · {st.activeCount} {st.activeCount === 1 ? 'ativa' : 'ativas'}</>}
           </span>
         </div>
@@ -502,6 +509,19 @@ function FamilyCard({ family, selected, onClick, onDragStart, onContextMenu }: {
           <ActivationSwitch family={family} />
         </span>
       </div>
+    </div>
+  )
+}
+
+/** Título da vista atual (Todas, Ativas, uma coleção…) com os números em mono. */
+function ViewTitle({ name, count, active, onClear }: { name: string; count: number; active: number; onClear?: () => void }) {
+  return (
+    <div className="lib-title">
+      <h1>{name}</h1>
+      <span className="num">{count.toLocaleString('pt-BR')} {count === 1 ? 'família' : 'famílias'} · {active.toLocaleString('pt-BR')} ativas</span>
+      {onClear && (
+        <button type="button" className="lib-title__clear" aria-label="Voltar para a biblioteca inteira" onClick={onClear}><X size={14} /></button>
+      )}
     </div>
   )
 }

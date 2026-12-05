@@ -1,19 +1,19 @@
 :root {
   /* === Cores — Neutra quente + Laranja "Crispy" === */
-  --color-bg: #faf9f7;
+  --color-bg: #fbfaf9;
   --color-bg-elevated: #ffffff;
-  --color-bg-hover: #f0eeeb;
+  --color-bg-hover: #f3f1ee;
   --color-bg-active: #e8e5e1;
-  --color-bg-selected: #fff3e6;
+  --color-bg-selected: #fff4ea;
 
-  --color-fg: #000000;
-  --color-fg-muted: #6b6763;
+  --color-fg: #111110;
+  --color-fg-muted: #6f6b66;
   --color-fg-subtle: #78736d;   /* 4,7:1 sobre o fundo (WCAG AA) */
 
-  --color-border: #e8e5e1;
-  --color-border-strong: #dcd8d3;
+  --color-border: rgba(17, 17, 16, 0.06);
+  --color-border-strong: #d8d4cf;
 
-  --color-accent: #e87d1a;        /* Laranja Crispy */
+  --color-accent: #e8710f;        /* Laranja: só ação e seleção */
   --color-accent-hover: #d66d10;
   --color-accent-muted: #fff3e6;
   --color-accent-fg: #000000;     /* texto escuro sobre o laranja: 6,2:1 */
@@ -58,6 +58,15 @@
   --space-8: 2rem;     /* 32px */
   --space-10: 2.5rem;  /* 40px */
   --space-12: 3rem;    /* 48px */
+
+  /* === Escala única (v2): espaço 4/8/12/16/24/32/48 e raios 6/10/14 === */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --line: var(--color-border);
+  --tracking-ui: -0.011em;
+  --status-on: #39ff14;
+  --status-warn: #b7791f;
 
   /* === Raio === */
   --radius-sm: 4px;
@@ -165,13 +174,13 @@
 
 /* Forçar tema claro */
 [data-theme="light"] {
-  --color-bg: #faf9f7;
+  --color-bg: #fbfaf9;
   --color-bg-elevated: #ffffff;
-  --color-bg-hover: #f0eeeb;
+  --color-bg-hover: #f3f1ee;
   --color-bg-active: #e8e5e1;
-  --color-bg-selected: #fff3e6;
-  --color-fg: #000000;
-  --color-fg-muted: #6b6763;
+  --color-bg-selected: #fff4ea;
+  --color-fg: #111110;
+  --color-fg-muted: #6f6b66;
   --color-fg-subtle: #78736d;
   --color-accent-hover: #d66d10;
   --color-accent-muted: #fff3e6;
@@ -183,8 +192,8 @@
   --color-success-muted: #e6f4e8;
   --color-warning: #8f5a00;
   --color-warning-muted: #fff8e6;
-  --color-border: #e8e5e1;
-  --color-border-strong: #dcd8d3;
+  --color-border: rgba(17, 17, 16, 0.06);
+  --color-border-strong: #d8d4cf;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
   --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.1), 0 4px 8px -4px rgba(0, 0, 0, 0.06);

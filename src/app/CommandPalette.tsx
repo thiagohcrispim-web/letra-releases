@@ -6,8 +6,8 @@ import { invokeSafe, COMMANDS } from '@lib/tauri'
 interface Item { id: string; label: string; hint: string; run: () => void }
 
 const PAGES: Array<[string, string]> = [
-  ['/', 'Biblioteca'], ['/preview', 'Prévia'], ['/collections', 'Coleções'], ['/health', 'Saúde'],
-  ['/online', 'Fontes online'], ['/studio', 'Studio'], ['/settings', 'Ajustes'],
+  ['/', 'Gerenciador'], ['/preview', 'Prévia'], ['/collections', 'Coleções'], ['/health', 'Saúde'],
+  ['/online', 'Fontes online'], ['/converter', 'Conversor'], ['/studio', 'Studio'], ['/settings', 'Ajustes'],
 ]
 
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -37,7 +37,6 @@ export function CommandPalette() {
       { id: 'a-deact', label: 'Desativar todas as fontes', hint: 'Ação', run: () => {
         invokeSafe(COMMANDS.deactivate_all).then(() => invokeSafe<number[]>(COMMANDS.get_active_faces)).then((ids) => useStore.getState().setActiveFaces(ids)).catch(console.error)
       } },
-      { id: 'a-conv', label: 'Conversor', hint: 'Abrir', run: () => useStore.setState({ converterOpen: true }) },
       { id: 'a-theme', label: 'Alternar tema', hint: 'Ação', run: () => {
         const t = useStore.getState().theme
         useStore.getState().setTheme(t === 'dark' ? 'light' : 'dark')

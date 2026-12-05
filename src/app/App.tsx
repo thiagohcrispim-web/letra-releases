@@ -9,6 +9,7 @@ import { Activation } from '@features/activation/Activation'
 import { Health } from '@features/health/Health'
 import { Online } from '@features/online/Online'
 import { StudioView } from './StudioView'
+import { Converter } from '@features/converter/Converter'
 import { Settings } from '@features/settings/Settings'
 import { useStore, type IndexingStatus } from '@lib/store'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
@@ -94,7 +95,7 @@ function AppRoutes() {
           <Route path="activation" element={<Activation />} />
           <Route path="health" element={<Health />} />
           <Route path="online" element={<Online />} />
-          <Route path="converter" element={<OpenConverter />} />
+          <Route path="converter" element={<Converter />} />
           <Route path="settings" element={<Settings />} />
         </Route>
         <Route path="/studio" element={<StudioView />} />
@@ -102,12 +103,6 @@ function AppRoutes() {
       </Routes>
     </BrowserRouter>
   )
-}
-
-/** Endereço antigo /converter: abre a folha sobre a biblioteca. */
-function OpenConverter() {
-  useEffect(() => { useStore.setState({ converterOpen: true }) }, [])
-  return <Navigate to="/" replace />
 }
 
 export function App() {
