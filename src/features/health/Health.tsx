@@ -1,15 +1,37 @@
 import { useStore } from '@lib/store'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, FileSearch, GitBranch, XCircle, CheckCircle, Trash2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Chip } from '@components'
+import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 
 export function Health() {
+  const [report, setReport] = useState<any>(null)
+  const [ignored, setIgnored] = useState<any[]>([])
   const {
     duplicates,
     conflicts,
     corruptFonts,
     missingFonts,
+    setDuplicates,
+    setConflicts,
+    setCorruptFonts,
+    setMissingFonts,
   } = useStore()
+
+  useEffect(() => {
+    Promise.all([
+      invokeSafe<any[][]>(COMMANDS.find_duplicates), invokeSafe<any[][]>(COMMANDS.find_conflicts),
+      invokeSafe<any[]>(COMMANDS.list_corrupt), invokeSafe<any[]>(COMMANDS.list_missing),
+    ]).then(([duplicates, conflicts, corrupt, missing]) => {
+      setDuplicates(duplicates); setConflicts(conflicts); setCorruptFonts(corrupt); setMissingFonts(missing)
+    }).catch(console.error)
+  }, [setDuplicates, setConflicts, setCorruptFonts, setMissingFonts])
+  useEffect(() => { const refresh = () => Promise.all([invokeSafe<any[][]>(COMMANDS.find_duplicates),invokeSafe<any[][]>(COMMANDS.find_conflicts),invokeSafe<any[]>(COMMANDS.list_corrupt),invokeSafe<any[]>(COMMANDS.list_missing)]).then(([d,c,corrupt,missing]) => { setDuplicates(d);setConflicts(c);setCorruptFonts(corrupt);setMissingFonts(missing) }).catch(console.error); window.addEventListener('health-refresh', refresh); return () => window.removeEventListener('health-refresh', refresh) }, [setDuplicates,setConflicts,setCorruptFonts,setMissingFonts])
+
+  useEffect(() => { invokeSafe<any>(COMMANDS.get_health_report).then(setReport).catch(console.error) }, [])
+  useEffect(() => { invokeSafe<any[]>(COMMANDS.list_ignored_files).then(setIgnored).catch(console.error) }, [])
+  useEffect(() => { let stop: (() => void) | undefined; createEventListener<{running:boolean}>('indexing-progress', (event) => { if (!event.payload.running) { window.dispatchEvent(new Event('health-refresh')); invokeSafe<any>(COMMANDS.get_health_report).then(setReport).catch(console.error); invokeSafe<any[]>(COMMANDS.list_ignored_files).then(setIgnored).catch(console.error) } }).then((unlisten) => { stop=unlisten }); return () => stop?.() }, [])
 
   const totalIssues = duplicates.length + conflicts.length + corruptFonts.length + missingFonts.length
 
@@ -21,10 +43,14 @@ export function Health() {
           <span className={clsx('px-3 py-1 rounded-full text-sm font-medium', totalIssues > 0 ? 'bg-warning-muted text-warning' : 'bg-success-muted text-success')}>
             {totalIssues > 0 ? `${totalIssues} problemas` : 'Tudo ok'}
           </span>
+          {report && <span className="text-xs text-muted">{report.trackedImports} importações rastreadas</span>}
+          {report && <Button variant="outline" size="sm" onClick={() => invokeSafe(COMMANDS.copy_to_clipboard, { text: JSON.stringify(report, null, 2) }).catch(console.error)}>Copiar relatório</Button>}
+          {report && <Button variant="outline" size="sm" onClick={async () => { const path = await invokeSafe<string | null>(COMMANDS.save_file_dialog, { defaultName: 'letra-saude.json', filters: [['JSON', ['json']]] }); if (path) await invokeSafe(COMMANDS.export_health_report, { path }) }}>Exportar JSON</Button>}
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">
+        {ignored.length > 0 && <section className="max-w-4xl mx-auto mb-6 p-4 border border-border rounded-lg"><h2 className="font-medium mb-2">Cópias ignoradas</h2>{ignored.map((file) => <div key={file.id} className="flex justify-between gap-2 text-sm"><span className="truncate">{file.path}</span><Button variant="outline" size="sm" onClick={() => invokeSafe(COMMANDS.restore_ignored_file, { fileId:file.id }).then(() => setIgnored((items) => items.filter((item) => item.id !== file.id))).catch(console.error)}>Restaurar</Button></div>)}</section>}
         {totalIssues === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center">
             <CheckCircle size={64} className="text-success mb-4" />
@@ -40,7 +66,7 @@ export function Health() {
                 count={duplicates.length}
                 description="Mesmo arquivo (hash idêntico) com nomes ou caminhos diferentes"
               >
-                <DuplicatesList groups={duplicates} />
+                <DuplicatesList groups={duplicates} refreshIgnored={() => invokeSafe<any[]>(COMMANDS.list_ignored_files).then(setIgnored).catch(console.error)} />
               </IssueSection>
             )}
 
@@ -101,25 +127,26 @@ function IssueSection({ title, icon, count, description, children }: any) {
   )
 }
 
-function DuplicatesList({ groups }: { groups: any[][] }) {
+function DuplicatesList({ groups, refreshIgnored }: { groups: any[][], refreshIgnored: () => void }) {
   return (
     <div className="space-y-3">
       {groups.map((group, i) => (
         <div key={i} className="border border-border rounded-lg overflow-hidden">
           <div className="px-4 py-2 bg-bg border-b border-border flex items-center justify-between">
             <span className="font-medium">Grupo {i + 1} — {group.length} arquivos</span>
-            <Chip variant="outline" size="sm" label={`Hash: ${group[0]?.fileHash?.slice(0, 12) || '—'}`} />
+            <Chip variant="outline" size="sm" label={`Hash: ${(group[0]?.fileHash || group[0]?.hash || '—').slice(0, 12)}`} />
           </div>
           <div className="p-4 space-y-2 max-h-60 overflow-y-auto">
             {group.map((font, j) => (
               <div key={j} className="flex items-center justify-between p-2 bg-bg-elevated/50 rounded">
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate">{font.family} {font.subfamily}</p>
-                  <p className="text-xs text-muted truncate">{font.filePath}</p>
+                  <p className="text-xs text-muted truncate">{font.filePath || font.path || 'Caminho indisponível'}</p>
+                  {font.path && <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.show_in_folder, { path: font.path }).catch(console.error)}>Mostrar na pasta</Button>}
                 </div>
                 <div className="flex items-center gap-2">
                   <Chip variant="outline" size="sm" label={font.format} />
-                  <Button variant="ghost" size="sm">Manter</Button>
+                  <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.ignore_duplicate_file, { fileId: font.id }).then(() => { window.dispatchEvent(new Event('health-refresh')); refreshIgnored() }).catch(console.error)}>Ignorar</Button>
                 </div>
               </div>
             ))}
@@ -144,9 +171,9 @@ function ConflictsList({ groups }: { groups: any[][] }) {
               <div key={j} className="flex items-center justify-between p-2 bg-bg-elevated/50 rounded">
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate">{font.family} {font.subfamily}</p>
-                  <p className="text-xs text-muted truncate">{font.filePath}</p>
+                  <p className="text-xs text-muted truncate">{font.filePath || 'Caminho indisponível'}</p>
                 </div>
-                <Chip variant="outline" size="sm" label={font.format} />
+                <div className="flex items-center gap-2"><Chip variant="outline" size="sm" label={font.format || '—'} /><Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.show_face_in_folder, { faceId: font.id }).catch(console.error)}>Pasta</Button><Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.ignore_duplicate_file, { fileId: font.fileId }).then(() => window.dispatchEvent(new Event('health-refresh'))).catch(console.error)}>Ignorar cópia</Button></div>
               </div>
             ))}
           </div>
@@ -167,7 +194,8 @@ function CorruptList({ fonts }: { fonts: any[] }) {
               <p className="text-sm text-muted truncate">{font.filePath}</p>
               <p className="text-xs text-danger mt-1 font-mono">{font.error || 'Erro desconhecido ao ler fonte'}</p>
             </div>
-            <Button variant="ghost" size="sm">Mostrar na pasta</Button>
+            <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.show_face_in_folder, { faceId: font.id }).catch(console.error)}>Mostrar na pasta</Button>
+            <Button variant="outline" size="sm" onClick={() => invokeSafe(COMMANDS.reindex_face, { faceId: font.id }).catch(console.error)}>Reindexar</Button>
           </div>
         </div>
       ))}
@@ -187,7 +215,9 @@ function MissingList({ fonts }: { fonts: any[] }) {
             </div>
             <div className="flex items-center gap-2">
               <Chip variant="danger" size="sm" label="Arquivo não encontrado" />
-              <Button variant="ghost" size="sm">Remover da coleção</Button>
+              <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.show_face_in_folder, { faceId: font.id }).catch(console.error)}>Mostrar na pasta</Button>
+              <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.remove_missing_face_references, { faceId: font.id }).then(() => window.dispatchEvent(new Event('health-refresh'))).catch(console.error)}>Remover referências</Button>
+              <Button variant="outline" size="sm" onClick={() => invokeSafe(COMMANDS.reindex_face, { faceId: font.id }).catch(console.error)}>Procurar novamente</Button>
             </div>
           </div>
         </div>

@@ -35,6 +35,26 @@ CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder_id);
 CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash);
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
 
+CREATE TABLE IF NOT EXISTS font_origins (
+    path TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    license_hint TEXT NOT NULL DEFAULT 'Verificar licença',
+    imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS import_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    archive_path TEXT,
+    imported_count INTEGER NOT NULL,
+    ignored_count INTEGER NOT NULL,
+    variant TEXT,
+    file_path TEXT,
+    result TEXT,
+    license_hint TEXT,
+    official_url TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Faces (cada face em um arquivo, ex: .ttc pode ter várias)
 CREATE TABLE IF NOT EXISTS faces (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,7 +65,7 @@ CREATE TABLE IF NOT EXISTS faces (
     family TEXT NOT NULL,
     subfamily TEXT NOT NULL,
     full_name TEXT NOT NULL,
-    postscript_name TEXT NOT NULL UNIQUE,
+    postscript_name TEXT NOT NULL,
 
     -- Classificação
     weight INTEGER NOT NULL DEFAULT 400, -- 100-900
@@ -79,38 +99,6 @@ CREATE INDEX IF NOT EXISTS idx_faces_postscript ON faces(postscript_name);
 CREATE INDEX IF NOT EXISTS idx_faces_classification ON faces(classification);
 CREATE INDEX IF NOT EXISTS idx_faces_variable ON faces(is_variable);
 CREATE INDEX IF NOT EXISTS idx_faces_status ON faces(status);
-
--- FTS5 para busca rápida
-CREATE VIRTUAL TABLE IF NOT EXISTS faces_fts USING fts5(
-    family,
-    full_name,
-    designer,
-    foundry,
-    tags,
-    content='faces',
-    content_rowid='id',
-    tokenize='porter unicode61'
-);
-
--- Triggers para manter FTS sincronizado
-CREATE TRIGGER IF NOT EXISTS faces_fts_insert AFTER INSERT ON faces BEGIN
-    INSERT INTO faces_fts(rowid, family, full_name, designer, foundry, tags)
-    VALUES (new.id, new.family, new.full_name, COALESCE(new.designer, ''), COALESCE(new.foundry, ''), '');
-END;
-
-CREATE TRIGGER IF NOT EXISTS faces_fts_update AFTER UPDATE ON faces BEGIN
-    UPDATE faces_fts SET
-        family = new.family,
-        full_name = new.full_name,
-        designer = COALESCE(new.designer, ''),
-        foundry = COALESCE(new.foundry, ''),
-        tags = ''
-    WHERE rowid = new.id;
-END;
-
-CREATE TRIGGER IF NOT EXISTS faces_fts_delete AFTER DELETE ON faces BEGIN
-    DELETE FROM faces_fts WHERE rowid = old.id;
-END;
 
 -- Coleções do usuário
 CREATE TABLE IF NOT EXISTS collections (
@@ -181,11 +169,12 @@ SELECT
     f.family,
     COUNT(DISTINCT f.id) as face_count,
     COUNT(DISTINCT f.file_id) as file_count,
-    GROUP_CONCAT(DISTINCT f.format) as formats,
+    GROUP_CONCAT(DISTINCT fi.format) as formats,
     MAX(f.is_variable) as has_variable,
     SUM(CASE WHEN a.face_id IS NOT NULL THEN 1 ELSE 0 END) as active_count,
     SUM(CASE WHEN fav.face_id IS NOT NULL THEN 1 ELSE 0 END) as favorite_count
 FROM faces f
+JOIN files fi ON fi.id = f.file_id
 LEFT JOIN activations a ON f.id = a.face_id
 LEFT JOIN favorites fav ON f.id = fav.face_id
 WHERE f.status = 'ok'
@@ -205,3 +194,22 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
     ('watch_folders', 'true'),
     ('lazy_preview', 'true'),
     ('show_adobe_warning', 'true');
+
+-- Índice real de busca; manter sincronizado também para importações individuais.
+CREATE VIRTUAL TABLE IF NOT EXISTS faces_fts USING fts5(
+ family, full_name, designer, foundry, postscript_name, tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS faces_fts_insert AFTER INSERT ON faces BEGIN
+ INSERT INTO faces_fts(rowid,family,full_name,designer,foundry,postscript_name)
+ VALUES(new.id,new.family,new.full_name,new.designer,new.foundry,new.postscript_name);
+END;
+CREATE TRIGGER IF NOT EXISTS faces_fts_delete AFTER DELETE ON faces BEGIN
+ DELETE FROM faces_fts WHERE rowid=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS faces_fts_update AFTER UPDATE ON faces BEGIN
+ UPDATE faces_fts SET family=new.family,full_name=new.full_name,designer=new.designer,
+ foundry=new.foundry,postscript_name=new.postscript_name WHERE rowid=new.id;
+END;
+INSERT INTO faces_fts(rowid,family,full_name,designer,foundry,postscript_name)
+ SELECT id,family,full_name,designer,foundry,postscript_name FROM faces
+ WHERE id NOT IN (SELECT rowid FROM faces_fts);

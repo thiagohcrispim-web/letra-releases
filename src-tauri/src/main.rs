@@ -11,7 +11,7 @@ mod glyphs;
 mod sidecar;
 
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::Manager;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 struct AppState {
@@ -20,8 +20,7 @@ struct AppState {
     activation: Arc<activation::ActivationManager>,
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Inicializar tracing
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::new(
@@ -36,15 +35,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = app_data_dir.data_dir().join("letra.db");
     std::fs::create_dir_all(app_data_dir.data_dir())?;
 
-    let db = Arc::new(db::Database::new(&db_path).await?);
+    let db = Arc::new(tauri::async_runtime::block_on(db::Database::new(&db_path))?);
     let activation = Arc::new(activation::ActivationManager::new());
+    if let Err(err) = tauri::async_runtime::block_on(activation.restore_pinned(&db)) {
+        tracing::error!("Erro ao restaurar fontes fixadas: {}", err);
+    }
     let indexer = Arc::new(indexer::Indexer::new(Arc::clone(&db), Arc::clone(&activation)));
 
+    let shutdown_started = std::sync::atomic::AtomicBool::new(false);
+    let shutdown_complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_clipboard::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -69,6 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Fonts / Faces
             commands::list_families,
             commands::list_faces,
+            commands::list_library_faces,
             commands::get_face,
             commands::search_faces,
             // Activation
@@ -79,6 +84,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::activate_collection,
             commands::deactivate_collection,
             commands::get_active_faces,
+            commands::list_activation_entries,
+            commands::import_activation_font,
             commands::pin_face,
             commands::unpin_face,
             // Collections
@@ -98,6 +105,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::find_conflicts,
             commands::list_corrupt,
             commands::list_missing,
+            commands::remove_missing_face_references,
+            commands::get_health_report,
+            commands::ignore_duplicate_file,
+            commands::reindex_face,
+            commands::show_face_in_folder,
+            commands::restore_ignored_file,
+            commands::list_ignored_files,
+            commands::export_health_report,
+            commands::list_import_history,
+            commands::get_imported_font_license,
             // Preview / Glyphs
             commands::get_glyphs,
             commands::get_glyph_svg,
@@ -131,19 +148,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::copy_to_clipboard,
         ])
         .setup(|app| {
-            let handle = app.handle().clone();
+            let state=app.state::<AppState>();
+            state.indexer.attach_app(app.handle().clone());
+            let indexer=Arc::clone(&state.indexer);
+            let db=Arc::clone(&state.db);
             tauri::async_runtime::spawn(async move {
-                // Restaurar fontes fixadas ao iniciar
-                if let Some(state) = handle.try_state::<AppState>() {
-                    if let Err(e) = state.activation.restore_pinned(&state.db).await {
-                        tracing::error!("Erro ao restaurar fontes fixadas: {}", e);
+                if let Ok(folders)=db.list_folders().await {
+                    if let Err(err)=indexer.start_watching(folders.into_iter().filter(|f|f.watch).map(|f|std::path::PathBuf::from(f.path)).collect()).await {
+                        tracing::warn!("Monitoramento indisponível: {}",err);
                     }
                 }
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Erro ao executar aplicação Tauri");
+        .build(tauri::generate_context!())
+        .expect("Erro ao executar aplicação Tauri")
+        .run(move |app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                use std::sync::atomic::Ordering;
+                if shutdown_complete.load(Ordering::SeqCst) {
+                    return;
+                }
+                // Manter o event loop livre durante a remoção e o WM_FONTCHANGE.
+                // Bloquear aqui pode causar reentrada no loop nativo do Windows.
+                api.prevent_exit();
+                if !shutdown_started.swap(true, Ordering::SeqCst) {
+                    let handle = app.clone();
+                    let complete = Arc::clone(&shutdown_complete);
+                    tauri::async_runtime::spawn(async move {
+                        handle.state::<AppState>().activation.shutdown().await;
+                        complete.store(true, Ordering::SeqCst);
+                        handle.exit(0);
+                    });
+                }
+            }
+        });
 
     Ok(())
 }

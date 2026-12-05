@@ -11,7 +11,21 @@ import { Studio } from '@features/studio/Studio'
 import { Converter } from '@features/converter/Converter'
 import { Settings } from '@features/settings/Settings'
 import { useStore } from '@lib/store'
-import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
+import { groupIndexedFaces } from '@lib/library'
+
+async function loadLibrary() {
+  const [rows, folders, entries, collections] = await Promise.all([
+    invokeSafe<any[]>(COMMANDS.list_library_faces),
+    invokeSafe<any[]>(COMMANDS.list_folders),
+    invokeSafe<Array<{ face_id: number; active: boolean; pinned: boolean }>>(COMMANDS.list_activation_entries),
+    invokeSafe<any[]>(COMMANDS.list_collections),
+  ])
+  const active = new Set(entries.filter((entry) => entry.active).map((entry) => entry.face_id))
+  const grouped = groupIndexedFaces(rows, active)
+  useStore.setState({ folders, families: grouped.families, favoriteFaceIds: grouped.favorites,
+    activeFaceIds: active, pinnedFaceIds: new Set(entries.filter((entry) => entry.pinned).map((entry) => entry.face_id)), collections })
+}
 
 function AppRoutes() {
   const { theme, setTheme } = useStore()
@@ -36,9 +50,15 @@ function AppRoutes() {
   }, [theme])
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined
+    loadLibrary().catch((error) => useStore.setState({ activationError: String(error) }))
+    createEventListener<{ running: boolean }>('indexing-progress', (event) => {
+      if (!event.payload.running) loadLibrary().catch(console.error)
+    }).then((fn) => { unlisten = fn }).catch(console.error)
     invokeSafe<string>(COMMANDS.get_version).then((v) => {
       console.log(`Letra v${v} loaded`)
     }).catch(console.error)
+    return () => unlisten?.()
   }, [])
 
   return (

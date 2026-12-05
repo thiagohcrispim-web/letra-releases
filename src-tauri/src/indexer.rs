@@ -1,286 +1,241 @@
-//! Indexação de fontes em background
-
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::SystemTime;
+//! Varredura e parse fora da interface; persistência transacional e cache incremental.
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
-use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use rayon::prelude::*;
-use tracing::{debug, info, warn, error};
-use walkdir::WalkDir;
-use xxhash_rust::xxh3::xxh3_64;
+use rusqlite::params;
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool,Ordering}}, time::UNIX_EPOCH};
+use tauri::Emitter;
+use crate::{activation::ActivationManager, db::{Database, FontFace}};
+use read_fonts::{TableProvider, types::NameId};
 
-use crate::db::Database;
-use crate::activation::ActivationManager;
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct IndexingStatus {
     pub running: bool,
     pub total_files: usize,
     pub processed_files: usize,
+    pub parsed_files: usize,
+    pub skipped_files: usize,
+    pub cancelled: bool,
     pub current_file: Option<String>,
     pub errors: Vec<String>,
 }
 
 pub struct Indexer {
     db: Arc<Database>,
-    activation: Arc<ActivationManager>,
-    status: Arc<tokio::sync::RwLock<IndexingStatus>>,
-    watchers: Arc<tokio::sync::Mutex<Vec<RecommendedWatcher>>>,
-    cancel_flag: Arc<tokio::sync::Mutex<bool>>,
+    status: tokio::sync::RwLock<IndexingStatus>,
+    watchers: Mutex<Vec<RecommendedWatcher>>,
+    app: Mutex<Option<tauri::AppHandle>>,
+    cancel: AtomicBool,
+    rescan: AtomicBool,
+}
+
+struct ParsedFile {
+    folder_id: i64, path: String, size: i64, mtime: i64, hash: String,
+    format: String, faces: Vec<FontFace>, error: Option<String>,
 }
 
 impl Indexer {
-    pub fn new(db: Arc<Database>, activation: Arc<ActivationManager>) -> Self {
-        Self {
-            db,
-            activation,
-            status: Arc::new(tokio::sync::RwLock::new(IndexingStatus {
-                running: false,
-                total_files: 0,
-                processed_files: 0,
-                current_file: None,
-                errors: Vec::new(),
-            })),
-            watchers: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-            cancel_flag: Arc::new(tokio::sync::Mutex::new(false)),
-        }
+    pub fn new(db: Arc<Database>, _activation: Arc<ActivationManager>) -> Self {
+        Self { db, status: Default::default(), watchers: Default::default(), app: Default::default(), cancel: AtomicBool::new(false), rescan: AtomicBool::new(false) }
     }
-
-    pub async fn get_status(&self) -> IndexingStatus {
-        self.status.read().await.clone()
+    pub fn attach_app(&self, app: tauri::AppHandle) { *self.app.lock().unwrap() = Some(app); }
+    pub async fn get_status(&self) -> IndexingStatus { self.status.read().await.clone() }
+    async fn emit(&self) {
+        let status = self.get_status().await;
+        if let Some(app) = self.app.lock().unwrap().as_ref() { let _ = app.emit("indexing-progress", status); }
     }
-
-    pub async fn start_indexing(&self, folder_paths: Vec<String>) -> Result<()> {
+    pub async fn start_indexing(self: &Arc<Self>, _folders: Vec<PathBuf>) -> Result<()> {
         let mut status = self.status.write().await;
-        if status.running {
-            return Err(anyhow::anyhow!("Indexação já em andamento"));
-        }
-        status.running = true;
-        status.total_files = 0;
-        status.processed_files = 0;
-        status.current_file = None;
-        status.errors.clear();
+        if status.running { self.rescan.store(true, Ordering::SeqCst); return Ok(()); }
+        *status = IndexingStatus { running: true, ..Default::default() };
+        self.cancel.store(false, Ordering::SeqCst);
+        self.rescan.store(false, Ordering::SeqCst);
         drop(status);
-
-        *self.cancel_flag.lock().await = false;
-
-        let db = Arc::clone(&self.db);
-        let activation = Arc::clone(&self.activation);
-        let status = Arc::clone(&self.status);
-        let cancel_flag = Arc::clone(&self.cancel_flag);
-
-        tokio::task::spawn_blocking(move || {
-            let rt = tokio::runtime::Handle::current();
-            rt.block_on(async {
-                if let Err(e) = Self::run_indexing(db, activation, status, cancel_flag, folder_paths).await {
-                    error!("Erro na indexação: {}", e);
+        self.emit().await;
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                if let Err(err) = this.run_once().await {
+                    this.status.write().await.errors.push(err.to_string());
                 }
-            });
+                let mut status = this.status.write().await;
+                if !this.cancel.load(Ordering::SeqCst) && this.rescan.swap(false,Ordering::SeqCst) {
+                    *status = IndexingStatus { running: true, ..Default::default() };
+                    continue;
+                }
+                status.running = false;
+                status.cancelled = this.cancel.load(Ordering::SeqCst);
+                status.current_file = None;
+                drop(status);
+                this.emit().await;
+                break;
+            }
         });
-
         Ok(())
     }
+    pub async fn cancel_indexing(&self) { self.cancel.store(true,Ordering::SeqCst); }
 
-    pub async fn stop_indexing(&self) -> Result<()> {
-        *self.cancel_flag.lock().await = true;
-        Ok(())
-    }
-
-    async fn run_indexing(
-        db: Arc<Database>,
-        _activation: Arc<ActivationManager>,
-        status: Arc<tokio::sync::RwLock<IndexingStatus>>,
-        cancel_flag: Arc<tokio::sync::Mutex<bool>>,
-        folder_paths: Vec<String>,
-    ) -> Result<()> {
-        // Coletar todos os arquivos
-        let mut all_files = Vec::new();
-        for path_str in &folder_paths {
-            let path = Path::new(path_str);
-            if path.is_dir() {
-                for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
-                    if entry.file_type().is_file() {
-                        let ext = entry.path().extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                        if matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "woff" | "woff2") {
-                            all_files.push(entry.path().to_path_buf());
+    async fn run_once(&self) -> Result<()> {
+        let folders = self.db.list_folders().await?;
+        let snapshot = self.db.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT path,size,mtime,status FROM files")?;
+            let rows = stmt.query_map([],|r| Ok((r.get::<_,String>(0)?,(r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))))?;
+            Ok(rows.collect::<std::result::Result<HashMap<_,_>,_>>()?)
+        }).await?;
+        let (paths, scanned, scan_errors) = tokio::task::spawn_blocking(move || {
+            let mut paths = Vec::new(); let mut seen = HashSet::new(); let mut scanned = Vec::new(); let mut errors = Vec::new();
+            for folder in folders {
+                let root = PathBuf::from(folder.path);
+                if root.exists() && std::fs::read_dir(&root).is_err() { errors.push(format!("Sem acesso à pasta {}",root.display())); continue; }
+                let mut complete = true;
+                for entry in walkdir::WalkDir::new(&root).follow_links(false) {
+                    match entry {
+                        Ok(entry) if entry.file_type().is_file() && is_font(entry.path()) => {
+                            match std::fs::canonicalize(entry.path()) {
+                                Ok(path) if seen.insert(path.clone()) => paths.push((folder.id,path)),
+                                Ok(_) => {}, Err(err) => { complete=false; errors.push(err.to_string()); }
+                            }
                         }
+                        Err(err) if root.exists() => { complete=false; errors.push(err.to_string()); }, _=>{}
                     }
                 }
+                if complete { scanned.push(folder.id); }
             }
+            paths.sort_by(|a,b|a.1.cmp(&b.1));
+            (paths, scanned, errors)
+        }).await?;
+        {
+            let mut status = self.status.write().await;
+            status.total_files=paths.len(); status.errors=scan_errors.into_iter().take(100).collect();
         }
-
-        let total = all_files.len();
-        status.write().await.total_files = total;
-        info!("Iniciando indexação de {} arquivos", total);
-
-        // Processar em paralelo
-        let results: Vec<_> = all_files.par_iter()
-            .map(|path| {
-                // Verificar cancelamento
-                if *cancel_flag.blocking_lock() {
-                    return None;
+        self.emit().await;
+        let mut seen = HashSet::new();
+        for batch in paths.chunks(256) {
+            if self.cancel.load(Ordering::SeqCst) { return Ok(()); }
+            let mut changed=Vec::new(); let mut skipped=0;
+            for (folder_id,path) in batch {
+                let key = path.to_string_lossy().into_owned(); seen.insert(key.clone());
+                let stamp = file_stamp(path);
+                let unchanged = stamp.as_ref().ok().zip(snapshot.get(&key)).map(|((size,mtime),(old_size,old_mtime,status))| size==old_size && mtime==old_mtime && matches!(status.as_str(),"ok"|"duplicate"|"ignored")).unwrap_or(false);
+                if unchanged { skipped+=1; } else { changed.push((*folder_id,path.clone())); }
+            }
+            let parsed=tokio::task::spawn_blocking(move || changed.par_iter().map(|(folder,path)| {
+                // Não deixar um panic de parser interromper toda a biblioteca.
+                std::panic::catch_unwind(|| parse_file(*folder,path)).unwrap_or_else(|_| failed_file(*folder,path,"Falha inesperada ao ler a fonte".into()))
+            }).collect::<Vec<_>>()).await?;
+            let count=parsed.len();
+            let errors:Vec<_>=parsed.iter().filter_map(|p|p.error.as_ref().map(|e|format!("{}: {}",p.path,e))).collect();
+            self.persist(parsed).await?;
+            {
+                let mut status=self.status.write().await;
+                status.processed_files+=batch.len(); status.parsed_files+=count; status.skipped_files+=skipped;
+                status.current_file=batch.last().map(|(_,p)|p.to_string_lossy().into_owned());
+                let remaining=100usize.saturating_sub(status.errors.len()); status.errors.extend(errors.into_iter().take(remaining));
+            }
+            self.emit().await;
+        }
+        if self.cancel.load(Ordering::SeqCst) { return Ok(()); }
+        // Ausência mantém IDs e vínculos, sem apagar arquivos ou registros do usuário.
+        self.db.with_transaction(move |tx| {
+            let mut stmt=tx.prepare("SELECT id,path,folder_id FROM files")?;
+            let files=stmt.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?.collect::<std::result::Result<Vec<_>,_>>()?;
+            drop(stmt);
+            for (id,path,folder) in files {
+                if scanned.contains(&folder) && !seen.contains(&path) {
+                    tx.execute("UPDATE files SET status='missing',error='Arquivo não encontrado' WHERE id=?",[id])?;
+                    tx.execute("UPDATE faces SET status='missing' WHERE file_id=?",[id])?;
                 }
-
-                let result = Self::process_font_file(&db, path).await;
-                status.write().await.processed_files += 1;
-                status.write().await.current_file = Some(path.display().to_string());
-
-                if let Err(e) = &result {
-                    status.write().await.errors.push(format!("{}: {}", path.display(), e));
-                }
-                result
-            })
-            .filter_map(|r| r)
-            .collect();
-
-        // Atualizar FTS
-        Self::update_fts(&db).await?;
-
-        status.write().await.running = false;
-        status.write().await.current_file = None;
-        info!("Indexação concluída: {} processados, {} erros", results.len(), status.read().await.errors.len());
-
+            }
+            tx.execute("UPDATE files SET status=CASE WHEN id=(SELECT min(f.id) FROM files f WHERE f.hash=files.hash AND f.status IN ('ok','duplicate')) THEN 'ok' ELSE 'duplicate' END WHERE status IN ('ok','duplicate')",[])?;
+            Ok(())
+        }).await?;
         Ok(())
     }
 
-    async fn process_font_file(db: &Database, path: &Path) -> Result<()> {
-        let metadata = std::fs::metadata(path)?;
-        let size = metadata.len() as i64;
-        let mtime = metadata.modified()?.duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64;
-
-        // Hash do arquivo
-        let bytes = std::fs::read(path)?;
-        let hash = format!("{:016x}", xxh3_64(&bytes));
-
-        // Verificar se já existe com mesmo hash
-        if let Some(existing) = db.get_font_file_by_hash(&hash).await? {
-            // Marcar como duplicata
-            debug!("Duplicata encontrada: {} == {}", path.display(), existing.path);
-            // TODO: atualizar status
-        }
-
-        // Ler fonte com skrifa
-        let font_data = read_fonts::FontRef::new(&bytes)
-            .context("Falha ao ler fonte")?;
-
-        // Determinar formato
-        let format = match path.extension().and_then(|e| e.to_str()) {
-            Some("ttf") | Some("otf") | Some("ttc") => "TTF/OTF",
-            Some("woff") => "WOFF",
-            Some("woff2") => "WOFF2",
-            _ => "UNKNOWN",
-        }.to_string();
-
-        // Processar cada face
-        let face_count = font_data.font_count();
-        for face_index in 0..face_count {
-            let face = font_data.get(face_index as usize)
-                .context("Falha ao obter face")?;
-
-            // Extrair metadados
-            let family = face.family_name().unwrap_or("Unknown").to_string();
-            let subfamily = face.subfamily_name().unwrap_or("Regular").to_string();
-            let full_name = face.full_name().unwrap_or(&format!("{} {}", family, subfamily)).to_string();
-            let postscript_name = face.postscript_name().unwrap_or(&full_name).to_string();
-
-            let weight = face.weight().map(|w| w.to_u16().unwrap_or(400) as i32).unwrap_or(400);
-            let width = face.width().map(|w| w.to_u16().unwrap_or(100) as i32).unwrap_or(100);
-            let italic = face.is_italic().unwrap_or(false);
-            let is_variable = face.is_variable().unwrap_or(false);
-
-            // TODO: extrair axes, features, scripts, designer, foundry, version, license, embedding_flags
-
-            // Inserir no banco
-            // db.insert_font_file(...).await?;
-            // db.insert_face(...).await?;
-        }
-
-        Ok(())
-    }
-
-    async fn update_fts(db: &Database) -> Result<()> {
-        db.with_connection(|conn| {
-            conn.execute_batch(
-                "INSERT INTO faces_fts (rowid, family, full_name, designer, foundry, tags)
-                 SELECT id, family, full_name, COALESCE(designer, ''), COALESCE(foundry, ''), ''
-                 FROM faces WHERE status = 'ok'
-                 ON CONFLICT(rowid) DO UPDATE SET
-                    family = excluded.family,
-                    full_name = excluded.full_name,
-                    designer = excluded.designer,
-                    foundry = excluded.foundry"
-            )?;
+    async fn persist(&self, parsed:Vec<ParsedFile>) -> Result<()> {
+        self.db.with_transaction(move |tx| {
+            for file in parsed {
+                let status=if file.error.is_some(){"corrupt"}else{"ok"};
+                tx.execute("INSERT INTO files(folder_id,path,size,mtime,hash,format,status,error) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,hash=excluded.hash,format=excluded.format,status=excluded.status,error=excluded.error,indexed_at=datetime('now')",params![file.folder_id,file.path,file.size,file.mtime,file.hash,file.format,status,file.error])?;
+                let id:i64=tx.query_row("SELECT id FROM files WHERE path=?",[&file.path],|r|r.get(0))?;
+                if file.error.is_some() { tx.execute("UPDATE faces SET status='corrupt' WHERE file_id=?",[id])?; continue; }
+                tx.execute("UPDATE faces SET status='missing' WHERE file_id=?",[id])?;
+                for face in file.faces {
+                    tx.execute("INSERT INTO faces(file_id,face_index,family,subfamily,full_name,postscript_name,weight,width,italic,classification,is_variable,glyph_count,designer,foundry,version,license,embedding_flags,scripts,axes_json,features_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ok') ON CONFLICT(file_id,face_index) DO UPDATE SET family=excluded.family,subfamily=excluded.subfamily,full_name=excluded.full_name,postscript_name=excluded.postscript_name,weight=excluded.weight,width=excluded.width,italic=excluded.italic,classification=excluded.classification,is_variable=excluded.is_variable,glyph_count=excluded.glyph_count,designer=excluded.designer,foundry=excluded.foundry,version=excluded.version,license=excluded.license,embedding_flags=excluded.embedding_flags,status='ok'",params![id,face.face_index,face.family,face.subfamily,face.full_name,face.postscript_name,face.weight,face.width,face.italic,face.classification,face.is_variable,face.glyph_count,face.designer,face.foundry,face.version,face.license,face.embedding_flags,face.scripts,face.axes_json,face.features_json])?;
+                }
+            }
             Ok(())
         }).await
     }
 
-    // Watcher de pastas
-    pub async fn watch_folders(&self, folders: Vec<String>) -> Result<()> {
-        let mut watchers = self.watchers.lock().await;
-        for watcher in watchers.drain(..) {
-            drop(watcher);
-        }
-
-        let db = Arc::clone(&self.db);
-        let status = Arc::clone(&self.status);
-
-        for folder in folders {
-            let path = PathBuf::from(folder);
-            if !path.is_dir() { continue; }
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(100);
-            let db_clone = Arc::clone(&db);
-            let status_clone = Arc::clone(&status);
-
-            let mut watcher = RecommendedWatcher::new(
-                move |res: Result<Event, notify::Error>| {
-                    if let Ok(event) = res {
-                        let _ = tx.blocking_send(event);
-                    }
-                },
-                Config::default(),
-            )?;
-
-            watcher.watch(&path, RecursiveMode::Recursive)?;
-
-            tokio::spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    Self::handle_fs_event(&db_clone, &status_clone, event).await;
+    pub async fn start_watching(self:&Arc<Self>, folders:Vec<PathBuf>) -> Result<()> {
+        self.stop_watching().await;
+        if folders.is_empty(){return Ok(());}
+        let (tx,mut rx)=tokio::sync::mpsc::channel(128);
+        let mut watcher=RecommendedWatcher::new(move |event:notify::Result<notify::Event>| {
+            if let Ok(event)=event {
+                if !matches!(event.kind,notify::EventKind::Access(_)) && event.paths.iter().any(|p|is_font(p)||p.extension().is_none()) {
+                    let _=tx.try_send(());
                 }
-            });
-
-            watchers.push(watcher);
-        }
-
+            }
+        },Config::default())?;
+        for folder in folders { watcher.watch(&folder,RecursiveMode::Recursive)?; }
+        self.watchers.lock().unwrap().push(watcher);
+        let weak=Arc::downgrade(self);
+        tokio::spawn(async move {
+            while rx.recv().await.is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                while rx.try_recv().is_ok(){}
+                let Some(this)=weak.upgrade() else {break;};
+                let _=this.start_indexing(Vec::new()).await;
+            }
+        });
         Ok(())
     }
+    pub async fn stop_watching(&self){self.watchers.lock().unwrap().clear();}
+}
 
-    async fn handle_fs_event(db: &Database, _status: &Arc<tokio::sync::RwLock<IndexingStatus>>, event: Event) {
-        match event.kind {
-            EventKind::Create(_) | EventKind::Modify(_) => {
-                for path in event.paths {
-                    if path.is_file() {
-                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                        if matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "woff" | "woff2") {
-                            debug!("Arquivo novo/modificado: {}", path.display());
-                            // Reindexar este arquivo
-                            if let Err(e) = Self::process_font_file(db, &path).await {
-                                error!("Erro ao reindexar {}: {}", path.display(), e);
-                            }
-                        }
-                    }
-                }
+fn is_font(path:&Path)->bool {path.extension().and_then(|s|s.to_str()).map(|s|matches!(s.to_ascii_lowercase().as_str(),"ttf"|"otf"|"ttc"|"woff"|"woff2")).unwrap_or(false)}
+fn file_stamp(path:&Path)->Result<(i64,i64)> {
+    let metadata=std::fs::metadata(path)?;
+    Ok((metadata.len() as i64,metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos().min(i64::MAX as u128) as i64))
+}
+fn failed_file(folder_id:i64,path:&Path,error:String)->ParsedFile {
+    let(size,mtime)=file_stamp(path).unwrap_or((0,0));
+    ParsedFile{folder_id,path:path.to_string_lossy().into_owned(),size,mtime,hash:String::new(),format:path.extension().unwrap_or_default().to_string_lossy().to_uppercase(),faces:vec![],error:Some(error)}
+}
+fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
+    let work=||->Result<ParsedFile>{
+        let(size,mtime)=file_stamp(path)?;
+        anyhow::ensure!(size<=128*1024*1024,"Arquivo excede o limite de leitura de 128 MB");
+        let original=std::fs::read(path)?;
+        let format=path.extension().unwrap_or_default().to_string_lossy().to_uppercase();
+        let hash=format!("{:016x}",xxhash_rust::xxh3::xxh3_64(&original));
+        let normalized;
+        let bytes=if matches!(format.as_str(),"WOFF"|"WOFF2") {normalized=crate::sidecar::normalize_for_indexing(path)?; &normalized[..]}else{&original[..]};
+        let mut faces=Vec::new();
+        match read_fonts::FileRef::new(bytes).context("Arquivo de fonte inválido")? {
+            read_fonts::FileRef::Font(font)=>faces.push(parse_face(font,0)?),
+            read_fonts::FileRef::Collection(collection)=>{
+                for index in 0..collection.len(){faces.push(parse_face(collection.get(index as u32)?,index as i32)?);}
             }
-            EventKind::Remove(_) => {
-                for path in event.paths {
-                    debug!("Arquivo removido: {}", path.display());
-                    // Marcar como missing
-                    // db.mark_file_missing(&path).await?;
-                }
-            }
-            _ => {}
         }
-    }
+        anyhow::ensure!(!faces.is_empty(),"Arquivo sem faces");
+        Ok(ParsedFile{folder_id,path:path.to_string_lossy().into_owned(),size,mtime,hash,format,faces,error:None})
+    };
+    work().unwrap_or_else(|err|failed_file(folder_id,path,err.to_string()))
+}
+fn parse_face(font:read_fonts::FontRef<'_>,index:i32)->Result<FontFace>{
+    let name=font.name()?;
+    let get=|id:NameId|name.name_record().iter().filter(|r|r.name_id()==id).filter_map(|r|r.string(name.string_data()).ok()).map(|s|s.to_string()).find(|s|!s.is_empty());
+    let family=get(NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(||get(NameId::FAMILY_NAME)).context("Fonte sem nome de família")?;
+    let subfamily=get(NameId::TYPOGRAPHIC_SUBFAMILY_NAME).or_else(||get(NameId::SUBFAMILY_NAME)).unwrap_or_else(||"Regular".into());
+    let os2=font.os2().ok();
+    let italic=os2.as_ref().map(|o|o.fs_selection().bits()&1!=0).unwrap_or(false);
+    let width_class=os2.as_ref().map(|o|o.us_width_class()).unwrap_or(5).clamp(1,9) as usize;
+    let classification=font.post().ok().filter(|p|p.is_fixed_pitch()!=0).map(|_|"mono".to_string());
+    Ok(FontFace{id:0,file_id:0,face_index:index,full_name:get(NameId::FULL_NAME).unwrap_or_else(||format!("{} {}",family,subfamily)),postscript_name:get(NameId::POSTSCRIPT_NAME).unwrap_or_else(||format!("{}-{}",family,subfamily)),family,subfamily,
+        weight:os2.as_ref().map(|o|o.us_weight_class() as i32).unwrap_or(400),width:[0,50,62,75,87,100,112,125,150,200][width_class],italic,classification,
+        is_variable:font.fvar().is_ok(),glyph_count:font.maxp()?.num_glyphs() as i32,
+        designer:get(NameId::DESIGNER),foundry:get(NameId::MANUFACTURER),version:get(NameId::VERSION_STRING),license:get(NameId::LICENSE_DESCRIPTION),embedding_flags:os2.map(|o|o.fs_type() as i32),scripts:"[]".into(),axes_json:"{}".into(),features_json:"{}".into()})
 }

@@ -48,11 +48,11 @@ letra/
 │   └── lib/              # chamadas tauri, font loader, LRU
 ├── src-tauri/
 │   ├── src/
-│   │   ├── indexer/      # varredura, parse, hash, watcher
-│   │   ├── db/           # schema, migrações, queries
-│   │   ├── activation/   # API do Windows
-│   │   ├── glyphs/       # extração de contornos, SVG <-> path
-│   │   ├── sidecar/      # ponte com o fontTools
+│   │   ├── indexer.rs    # varredura, parse, hash, watcher
+│   │   ├── db.rs         # schema, migrações, queries (SQL em migrations/)
+│   │   ├── activation.rs # API do Windows
+│   │   ├── glyphs.rs     # extração de contornos, SVG <-> path
+│   │   ├── sidecar.rs    # ponte com o fontTools
 │   │   └── commands.rs   # comandos expostos à interface
 │   └── tauri.conf.json
 ├── sidecar/              # Python + fontTools
@@ -80,12 +80,32 @@ npm run lint
 npm run format
 ```
 
-## Como testar a Fase 1 (Ativação)
+## Testes automáticos
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml   # ativação, pin, sidecar
+python tests/test_sidecar.py                      # conversões do sidecar
+npm test                                          # frontend (vitest)
+npx tsc --noEmit
+npm run lint                                      # 0 erros esperados
+```
+
+## Estado das fases
+- Fase 0 — feita.
+- Fase 1 — pronta neste PC (ver VALIDACAO_ADOBE.md). Pendente: instalador em máquina limpa
+  e limpeza de registros após encerramento forçado.
+- Fase 2 — funcional (ver VALIDACAO_FASE2.md). Pendente: benchmark de 10 mil fontes < 30 s.
+- Fases 3–9 — só esqueleto. Próxima: Fase 3.
+
+Relatórios atuais: VALIDACAO_*.md. RESUMO_FASE1.md e TEST_SUMMARY.md são históricos.
+
+## Como testar manualmente (Fases 1 e 2)
 1. `npm run tauri dev` — abre o app
-2. Vá em **Ativação** no menu lateral
-3. Clique em "Adicionar pasta" e selecione uma pasta com .ttf/.otf
-4. Aguarde indexação
-5. Na biblioteca, ative uma fonte (toggle)
-6. Abra Photoshop/Illustrator/InDesign e verifique se a fonte aparece
-7. Desative e verifique se some
-8. Fixe (pin) uma fonte, feche o app, reabra — deve voltar ativa
+2. Biblioteca → "Adicionar pasta" com .ttf/.otf; aguarde a indexação
+3. Ative uma fonte (toggle) e confira no Photoshop/Illustrator/InDesign
+   (Photoshop e InDesign precisam ser reabertos)
+4. Desative e confira se some
+5. Fixe (pin), feche o app, reabra — deve voltar ativa
+
+## Segredos
+Chave do atualizador (*.key, *.senha) e chaves de API ficam fora do git (.gitignore).
+Nunca commitar.

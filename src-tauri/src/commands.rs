@@ -1,7 +1,10 @@
 //! Comandos Tauri expostos para o frontend
 
 use std::path::PathBuf;
-use tauri::{command, State, AppHandle, Manager};
+use tauri::{command, AppHandle, Manager, State, Runtime, Emitter};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 use tracing::{info, error};
 
 use crate::db::Database;
@@ -9,345 +12,521 @@ use crate::indexer::Indexer;
 use crate::activation::ActivationManager;
 use crate::AppState;
 
+fn google_fonts_key() -> Result<String, String> {
+    if let Ok(key) = std::env::var("GOOGLE_FONTS_API_KEY") { return Ok(key); }
+    #[cfg(debug_assertions)]
+    {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../GOOGLE DEV API KEY.txt");
+        if let Ok(key) = std::fs::read_to_string(path) {
+            let key = key.trim().to_string();
+            if !key.is_empty() { return Ok(key); }
+        }
+    }
+    Err("Defina GOOGLE_FONTS_API_KEY para usar o catálogo Google Fonts".into())
+}
+
+async fn download_with_progress(app: &AppHandle, source: &str, key: &str, url: &str) -> Result<Vec<u8>, String> {
+    let response = reqwest::get(url).await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    let total = response.content_length();
+    let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"downloading","received":0,"total":total}));
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > 128 * 1024 * 1024 { return Err("Fonte excede 128 MB".into()); }
+        let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"downloading","received":bytes.len(),"total":total}));
+    }
+    let _ = app.emit("download-progress", serde_json::json!({"source":source,"key":key,"stage":"indexing","received":bytes.len(),"total":total}));
+    Ok(bytes)
+}
+
 #[command]
-async fn get_version() -> Result<String, String> {
+pub async fn get_version() -> Result<String, String> {
     Ok(env!("CARGO_PKG_VERSION").to_string())
 }
 
 #[command]
-async fn open_external(url: String) -> Result<(), String> {
-    tauri::plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+pub async fn open_external(url: String, _app: AppHandle) -> Result<(), String> {
+    opener::open(url).map_err(|e| e.to_string())
 }
 
 // Library / Indexing
 #[command]
-async fn add_folder(state: State<'_, AppState>, path: String, watch: bool) -> Result<i64, String> {
-    state.db.add_folder(&path, watch).await.map_err(|e| e.to_string())
+pub async fn add_folder(state: State<'_, AppState>, path: String, watch: bool) -> Result<i64, String> {
+    let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if !canonical.is_dir() { return Err("Selecione uma pasta".into()); }
+    let path = canonical.to_string_lossy().into_owned();
+    let existing = state.db.list_folders().await.map_err(|e|e.to_string())?;
+    let id = if let Some(folder) = existing.iter().find(|f|f.path == path) { folder.id }
+        else { state.db.add_folder(&path, watch).await.map_err(|e|e.to_string())? };
+    refresh_watchers(&state).await?;
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e|e.to_string())?;
+    Ok(id)
 }
 
 #[command]
-async fn remove_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    state.db.remove_folder(id).await.map_err(|e| e.to_string())
+pub async fn remove_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.remove_folder(id).await.map_err(|e| e.to_string())?;
+    refresh_watchers(&state).await
+
 }
 
 #[command]
-async fn list_folders(state: State<'_, AppState>) -> Result<Vec<crate::db::Folder>, String> {
+pub async fn list_folders(state: State<'_, AppState>) -> Result<Vec<crate::db::Folder>, String> {
     state.db.list_folders().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn start_indexing(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn start_indexing(state: State<'_, AppState>) -> Result<(), String> {
     let folders = state.db.list_folders().await.map_err(|e| e.to_string())?;
-    let paths: Vec<String> = folders.into_iter().map(|f| f.path).collect();
+    let paths: Vec<PathBuf> = folders.into_iter().map(|f| PathBuf::from(f.path)).collect();
     state.indexer.start_indexing(paths).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn stop_indexing(state: State<'_, AppState>) -> Result<(), String> {
-    state.indexer.stop_indexing().await.map_err(|e| e.to_string())
+pub async fn stop_indexing(state: State<'_, AppState>) -> Result<(), String> {
+    state.indexer.cancel_indexing().await;
+    Ok(())
 }
 
 #[command]
-async fn get_indexing_status(state: State<'_, AppState>) -> Result<crate::indexer::IndexingStatus, String> {
+pub async fn get_indexing_status(state: State<'_, AppState>) -> Result<crate::indexer::IndexingStatus, String> {
     Ok(state.indexer.get_status().await)
 }
 
 // Fonts / Faces
 #[command]
-async fn list_families(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn list_families(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     state.db.list_families().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn list_faces(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
+pub async fn list_faces(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
     state.db.list_faces().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn get_face(state: State<'_, AppState>, id: i64) -> Result<Option<crate::db::FontFace>, String> {
-    // Implementar busca por ID
+pub async fn get_face(state: State<'_, AppState>, id: i64) -> Result<Option<crate::db::FontFace>, String> {
     Ok(None)
 }
 
 #[command]
-async fn search_faces(state: State<'_, AppState>, query: String) -> Result<Vec<crate::db::FontFace>, String> {
-    state.db.search_faces_fts(&query).await.map_err(|e| e.to_string())
+pub async fn search_faces(state: State<'_, AppState>, query: String) -> Result<Vec<crate::db::FontFace>, String> {
+    state.db.search_faces_fts(query).await.map_err(|e| e.to_string())
 }
 
 // Activation
 #[command]
-async fn activate_face(state: State<'_, AppState>, face_id: i64, path: String) -> Result<(), String> {
+pub async fn activate_face(state: State<'_, AppState>, face_id: i64, path: Option<String>) -> Result<(), String> {
+    let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
     state.activation.activate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn deactivate_face(state: State<'_, AppState>, face_id: i64, path: String) -> Result<(), String> {
+pub async fn deactivate_face(state: State<'_, AppState>, face_id: i64, path: Option<String>) -> Result<(), String> {
+    let path = path.unwrap_or_default();
     state.activation.deactivate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn activate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
+pub async fn activate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
     state.activation.activate_family(&state.db, faces).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn deactivate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
+pub async fn deactivate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
     state.activation.deactivate_family(&state.db, faces).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn activate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
-    // Buscar faces da coleção e ativar
+pub async fn activate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
+    for face_id in state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())? {
+        let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+        state.activation.activate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 #[command]
-async fn deactivate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
+pub async fn deactivate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
+    for face_id in state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())? {
+        let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.unwrap_or_default();
+        state.activation.deactivate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 #[command]
-async fn get_active_faces(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
-    Ok(state.activation.active_fonts.lock().unwrap().iter().copied().collect())
+pub async fn get_active_faces(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
+    Ok(state.activation.get_active_face_ids())
 }
 
 #[command]
-async fn pin_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+pub async fn pin_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
     state.activation.pin_face(&state.db, face_id).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn unpin_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+pub async fn unpin_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
     state.activation.unpin_face(&state.db, face_id).await.map_err(|e| e.to_string())
 }
 
 // Collections
 #[command]
-async fn create_collection(state: State<'_, AppState>, name: String, color: String, icon: Option<String>) -> Result<i64, String> {
+pub async fn create_collection(state: State<'_, AppState>, name: String, color: String, icon: Option<String>) -> Result<i64, String> {
     state.db.create_collection(&name, &color, icon.as_deref()).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn update_collection(state: State<'_, AppState>, id: i64, name: Option<String>, color: Option<String>, icon: Option<String>) -> Result<(), String> {
-    // Implementar
-    Ok(())
+pub async fn update_collection(state: State<'_, AppState>, id: i64, name: Option<String>, color: Option<String>, icon: Option<String>) -> Result<(), String> {
+    state.db.update_collection(id, name, color, icon).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn delete_collection(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    // Implementar
-    Ok(())
+pub async fn delete_collection(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    state.db.delete_collection(id).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn list_collections(state: State<'_, AppState>) -> Result<Vec<crate::db::Collection>, String> {
-    state.db.list_collections().await.map_err(|e| e.to_string())
+pub async fn list_collections(state: State<'_, AppState>) -> Result<Vec<crate::db::CollectionWithFaces>, String> {
+    state.db.list_collections_with_faces().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn add_face_to_collection(state: State<'_, AppState>, collection_id: i64, face_id: i64) -> Result<(), String> {
-    // Implementar
-    Ok(())
+pub async fn add_face_to_collection(state: State<'_, AppState>, collection_id: i64, face_id: i64) -> Result<(), String> {
+    state.db.add_face_to_collection(collection_id, face_id).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn remove_face_from_collection(state: State<'_, AppState>, collection_id: i64, face_id: i64) -> Result<(), String> {
-    Ok(())
+pub async fn remove_face_from_collection(state: State<'_, AppState>, collection_id: i64, face_id: i64) -> Result<(), String> {
+    state.db.remove_face_from_collection(collection_id, face_id).await.map_err(|e| e.to_string())
 }
 
 // Tags / Favorites
 #[command]
-async fn add_tag(state: State<'_, AppState>, name: String) -> Result<i64, String> {
+pub async fn add_tag(state: State<'_, AppState>, name: String) -> Result<i64, String> {
     state.db.add_tag(&name).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn remove_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), String> {
+pub async fn remove_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), String> {
     Ok(())
 }
 
 #[command]
-async fn list_tags(state: State<'_, AppState>) -> Result<Vec<crate::db::Tag>, String> {
-    // Implementar
+pub async fn list_tags(state: State<'_, AppState>) -> Result<Vec<crate::db::Tag>, String> {
     Ok(Vec::new())
 }
 
 #[command]
-async fn toggle_favorite(state: State<'_, AppState>, face_id: i64) -> Result<bool, String> {
+pub async fn toggle_favorite(state: State<'_, AppState>, face_id: i64) -> Result<bool, String> {
     state.db.toggle_favorite(face_id).await.map_err(|e| e.to_string())
 }
 
 // Health
 #[command]
-async fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<Vec<crate::db::FontFile>>, String> {
+pub async fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<Vec<crate::db::FontFile>>, String> {
     state.db.find_duplicates().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn find_conflicts(state: State<'_, AppState>) -> Result<Vec<Vec<crate::db::FontFace>>, String> {
-    // Implementar: mesmo postscript_name, arquivos diferentes
-    Ok(Vec::new())
+pub async fn find_conflicts(state: State<'_, AppState>) -> Result<Vec<Vec<crate::db::FontFace>>, String> {
+    state.db.find_conflicts().await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn list_corrupt(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
-    Ok(Vec::new())
+pub async fn list_corrupt(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
+    state.db.faces_with_file_status("corrupt".into()).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn list_missing(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
-    Ok(Vec::new())
+pub async fn list_missing(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFace>, String> {
+    state.db.faces_with_file_status("missing".into()).await.map_err(|e| e.to_string())
 }
+
+#[command]
+pub async fn remove_missing_face_references(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+    state.db.remove_missing_face_references(face_id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn get_health_report(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    state.db.health_report().await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn ignore_duplicate_file(state: State<'_, AppState>, file_id: i64) -> Result<(), String> {
+    state.db.ignore_duplicate_file(file_id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn reindex_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+    state.db.request_reindex_face(face_id).await.map_err(|e| e.to_string())?;
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn show_face_in_folder(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+    let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Caminho indisponível")?;
+    show_in_folder(path).await
+}
+
+#[command]
+pub async fn restore_ignored_file(state: State<'_, AppState>, file_id: i64) -> Result<(), String> {
+    state.db.restore_ignored_file(file_id).await.map_err(|e| e.to_string())?;
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+}
+#[command]
+pub async fn list_ignored_files(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFile>, String> { state.db.list_ignored_files().await.map_err(|e| e.to_string()) }
+
+#[command]
+pub async fn export_health_report(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let report = state.db.health_report().await.map_err(|e| e.to_string())?;
+    let target = std::path::PathBuf::from(path); let temp = target.with_extension("tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(temp, target).map_err(|e| e.to_string())
+}
+#[command]
+pub async fn list_import_history(state: State<'_, AppState>, source: String) -> Result<Vec<serde_json::Value>, String> { state.db.import_history(source).await.map_err(|e| e.to_string()) }
+#[command]
+pub async fn get_imported_font_license(state: State<'_, AppState>, path: String) -> Result<Option<String>, String> { state.db.imported_font_license(path).await.map_err(|e| e.to_string()) }
 
 // Preview / Glyphs
 #[command]
-async fn get_glyphs(state: State<'_, AppState>, face_id: i64) -> Result<Vec<String>, String> {
-    // Retornar lista de IDs de glifos/unicodes
+pub async fn get_glyphs(_state: State<'_, AppState>, _face_id: i64) -> Result<Vec<String>, String> {
     Ok(Vec::new())
 }
 
 #[command]
-async fn get_glyph_svg(state: State<'_, AppState>, face_id: i64, glyph_id: String) -> Result<String, String> {
-    // Extrair SVG do glifo via skrifa
+pub async fn get_glyph_svg(_state: State<'_, AppState>, _face_id: i64, _glyph_id: String) -> Result<String, String> {
     Ok(String::new())
 }
 
 #[command]
-async fn get_font_metadata(state: State<'_, AppState>, face_id: i64) -> Result<serde_json::Value, String> {
+pub async fn get_font_metadata(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({}))
 }
 
 #[command]
-async fn get_variable_axes(state: State<'_, AppState>, face_id: i64) -> Result<serde_json::Value, String> {
+pub async fn get_variable_axes(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({}))
 }
 
 #[command]
-async fn get_named_instances(state: State<'_, AppState>, face_id: i64) -> Result<Vec<serde_json::Value>, String> {
+pub async fn get_named_instances(_state: State<'_, AppState>, _face_id: i64) -> Result<Vec<serde_json::Value>, String> {
     Ok(Vec::new())
 }
 
 #[command]
-async fn get_opentype_features(state: State<'_, AppState>, face_id: i64) -> Result<serde_json::Value, String> {
+pub async fn get_opentype_features(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({}))
 }
 
 // Studio / Glyph Editing
 #[command]
-async fn create_glyph_project(state: State<'_, AppState>, source_face_id: i64, new_family_name: String) -> Result<i64, String> {
-    // Implementar
-    Ok(0)
+pub async fn create_glyph_project(state: State<'_, AppState>, source_face_id: i64, new_family_name: String) -> Result<i64, String> {
+    state.db.create_glyph_project(source_face_id, new_family_name).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn get_glyph_project(state: State<'_, AppState>, id: i64) -> Result<Option<crate::db::GlyphProject>, String> {
-    Ok(None)
+pub async fn get_glyph_project(state: State<'_, AppState>, id: i64) -> Result<Option<crate::db::GlyphProject>, String> {
+    state.db.get_glyph_project(id).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn update_glyph_edit(state: State<'_, AppState>, project_id: i64, glyph_id: String, unicode: i32, path_data: String, advance_width: i32, lsb: i32) -> Result<(), String> {
-    Ok(())
+pub async fn update_glyph_edit(state: State<'_, AppState>, project_id: i64, glyph_id: String, unicode: i32, path_data: String, advance_width: i32, lsb: i32) -> Result<(), String> {
+    state.db.upsert_glyph_edit(crate::db::GlyphEdit { project_id, glyph_id, unicode, path_data, advance_width, lsb, edited_at: chrono::Utc::now() }).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
-    // Chamar sidecar Python
-    Ok(String::new())
+pub async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
+    let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
+    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
+    let safe = project.new_family_name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
+    let output = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("studio").join(format!("{}.otf", safe));
+    let stored_edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?;
+    let edits = stored_edits.into_iter().map(|e| crate::sidecar::GlyphEdit { glyph_id:e.glyph_id, unicode:e.unicode as u32, path_data:e.path_data, advance_width:e.advance_width, lsb:e.lsb }).collect();
+    let path = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.build_edited_font(crate::sidecar::GlyphProjectBuild { project_id, source_font_path: std::path::PathBuf::from(source), glyph_edits: edits, new_family_name: project.new_family_name, output_path: output }).await.map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[command]
-async fn export_glyphs_svg(state: State<'_, AppState>, project_id: i64, output_dir: String) -> Result<(), String> {
-    Ok(())
+pub async fn export_glyphs_svg(state: State<'_, AppState>, project_id: i64, output_dir: String) -> Result<(), String> {
+    let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
+    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
+    let edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?.into_iter().map(|e| crate::sidecar::GlyphEdit { glyph_id:e.glyph_id, unicode:e.unicode as u32, path_data:e.path_data, advance_width:e.advance_width, lsb:e.lsb }).collect();
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.export_svg_font(project_id, std::path::PathBuf::from(source), edits, std::path::PathBuf::from(output_dir)).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn import_glyphs_svg(state: State<'_, AppState>, project_id: i64, input_dir: String) -> Result<(), String> {
+pub async fn import_glyphs_svg(state: State<'_, AppState>, project_id: i64, input_dir: String) -> Result<(), String> {
+    let project = state.db.get_glyph_project(project_id).await.map_err(|e| e.to_string())?.ok_or("Projeto não encontrado")?;
+    let source = state.activation.get_face_path(&state.db, project.source_face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte base não encontrada")?;
+    let edits = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.import_svg_font(project_id, std::path::PathBuf::from(input_dir), std::path::PathBuf::from(source)).await.map_err(|e| e.to_string())?;
+    for edit in edits { state.db.upsert_glyph_edit(crate::db::GlyphEdit { project_id, glyph_id:edit.glyph_id, unicode:edit.unicode as i32, path_data:edit.path_data, advance_width:edit.advance_width, lsb:edit.lsb, edited_at:chrono::Utc::now() }).await.map_err(|e| e.to_string())?; }
     Ok(())
 }
 
 // Converter / Sidecar
 #[command]
-async fn convert_fonts(state: State<'_, AppState>, face_ids: Vec<i64>, formats: Vec<String>, subset: Option<String>, custom_chars: Option<String>) -> Result<String, String> {
-    // Chamar sidecar
-    Ok("job-id".to_string())
+pub async fn convert_fonts(state: State<'_, AppState>, face_ids: Vec<i64>, formats: Vec<String>, subset: Option<String>, custom_chars: Option<String>, output_dir: Option<String>) -> Result<crate::sidecar::ConversionResult, String> {
+    if face_ids.is_empty() || formats.is_empty() { return Err("Selecione fontes e formatos".into()); }
+    let mut files = Vec::new();
+    for id in face_ids { files.push(std::path::PathBuf::from(state.activation.get_face_path(&state.db, id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?)); }
+    let output_dir = output_dir.filter(|p| !p.is_empty()).map(std::path::PathBuf::from).unwrap_or(files[0].parent().ok_or("Pasta de saída inválida")?.join("Letra Exports"));
+    std::fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.convert_fonts(crate::sidecar::ConversionJob { id: uuid::Uuid::new_v4().to_string(), input_files: files, output_dir, formats, subset, custom_chars, web_kit: false }).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn get_conversion_status(state: State<'_, AppState>, job_id: String) -> Result<serde_json::Value, String> {
+pub async fn get_conversion_status(state: State<'_, AppState>, job_id: String) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({}))
 }
 
 #[command]
-async fn generate_web_kit(state: State<'_, AppState>, face_ids: Vec<i64>, output_dir: String) -> Result<(), String> {
-    Ok(())
+pub async fn generate_web_kit(state: State<'_, AppState>, face_ids: Vec<i64>, output_dir: String) -> Result<(), String> {
+    if face_ids.is_empty() { return Err("Selecione ao menos uma fonte".into()); }
+    let mut fonts = Vec::new(); for id in face_ids { fonts.push(std::path::PathBuf::from(state.activation.get_face_path(&state.db, id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?)); }
+    let output = if output_dir.is_empty() { fonts[0].parent().ok_or("Pasta inválida")?.join("Letra Web Kit") } else { std::path::PathBuf::from(output_dir) };
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.generate_web_kit(fonts, output, None).await.map_err(|e| e.to_string())
 }
 
 // Online (Google Fonts, Fontsource)
 #[command]
-async fn search_google_fonts(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
-    // HTTP request para Google Fonts API
-    Ok(Vec::new())
+pub async fn search_google_fonts(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
+    let key = google_fonts_key()?;
+    let response: serde_json::Value = reqwest::Client::new().get("https://www.googleapis.com/webfonts/v1/webfonts")
+        .query(&[("key", key), ("sort", "popularity".to_string())]).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let needle = query.to_lowercase();
+    Ok(response["items"].as_array().into_iter().flatten().filter(|item| item["family"].as_str().unwrap_or_default().to_lowercase().contains(&needle)).take(50).cloned().collect())
 }
 
 #[command]
-async fn search_fontsource(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
-    Ok(Vec::new())
+pub async fn search_fontsource(state: State<'_, AppState>, query: String) -> Result<Vec<serde_json::Value>, String> {
+    let response: Vec<serde_json::Value> = reqwest::Client::new().get("https://api.fontsource.org/v1/fonts")
+        .query(&[("family", query)]).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    Ok(response.into_iter().take(50).collect())
 }
 
 #[command]
-async fn download_and_activate_google_font(state: State<'_, AppState>, family: String, variant: String) -> Result<(), String> {
-    Ok(())
+pub async fn download_and_activate_google_font(app: AppHandle, state: State<'_, AppState>, family: String, variant: String) -> Result<(), String> {
+    let key = google_fonts_key()?;
+    let response: serde_json::Value = reqwest::Client::new().get("https://www.googleapis.com/webfonts/v1/webfonts")
+        .query(&[("key", key), ("family", family.clone())]).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let item = response["items"].as_array().and_then(|items| items.iter().find(|item| item["family"].as_str() == Some(&family))).ok_or("Família Google Fonts não encontrada")?;
+    let files = item["files"].as_object().ok_or("Arquivos da família indisponíveis")?;
+    let selected = if files.contains_key(&variant) { variant } else { "regular".into() };
+    let url = files.get(&selected).and_then(|value| value.as_str()).ok_or("Variante indisponível")?;
+    let data = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("google");
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let safe = family.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
+    let path = data.join(format!("{}-{}.ttf", safe, selected));
+    let path_text = path.to_string_lossy().into_owned();
+    let official_url = format!("https://fonts.google.com/specimen/{}", family.replace(' ', "+"));
+    let license = item["license"].as_str().unwrap_or("SIL Open Font License 1.1 / Apache License 2.0 — consulte o texto oficial").to_string();
+    if path.exists() { state.db.audit_online_import("Google Fonts".into(), selected.clone(), path_text, "already_imported".into(), license, official_url).await.map_err(|e| e.to_string())?; let _ = app.emit("download-progress", serde_json::json!({"source":"Google Fonts","key":format!("{}:{}", family, selected),"stage":"complete","received":0,"total":0})); return Ok(()); }
+    let bytes = download_with_progress(&app, "Google Fonts", &format!("{}:{}", family, selected), url).await?;
+    let temp = path.with_extension("tmp"); std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?; std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    state.db.set_font_origin(path_text.clone(), "Google Fonts".into(), license.clone()).await.map_err(|e| e.to_string())?;
+    state.db.audit_online_import("Google Fonts".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
+    let folder = data.to_string_lossy().into_owned();
+    if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
 }
 
 #[command]
-async fn download_and_activate_fontsource(state: State<'_, AppState>, package: String) -> Result<(), String> {
-    Ok(())
+pub async fn download_and_activate_fontsource(app: AppHandle, state: State<'_, AppState>, package: String, variant: Option<String>) -> Result<(), String> {
+    let item: serde_json::Value = reqwest::get(format!("https://api.fontsource.org/v1/fonts/{package}")).await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let variants = item["variants"].as_object().ok_or("Variantes Fontsource indisponíveis")?;
+    let mut url = None;
+    let preferred = variant.as_deref();
+    'weights: for (weight_name, weight) in variants { if preferred.is_some() && preferred != Some(weight_name.as_str()) { continue; } if let Some(styles) = weight.as_object() { for style in styles.values() { if let Some(subsets) = style.as_object() { for subset in subsets.values() { if let Some(value) = subset["url"]["ttf"].as_str() { url = Some(value.to_string()); break 'weights; } } } } } }
+    let data = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("fontsource"); std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let selected = variant.unwrap_or_else(|| "regular".into());
+    let path = data.join(format!("{}-{}.ttf", package, selected)); let path_text = path.to_string_lossy().into_owned();
+    let official_url = format!("https://fontsource.org/fonts/{package}");
+    let license = item["license"].as_str().unwrap_or("Consulte a licença oficial do pacote Fontsource").to_string();
+    if path.exists() { state.db.audit_online_import("Fontsource".into(), selected.clone(), path_text, "already_imported".into(), license, official_url).await.map_err(|e| e.to_string())?; let _ = app.emit("download-progress", serde_json::json!({"source":"Fontsource","key":format!("{}:{}", package, selected),"stage":"complete","received":0,"total":0})); return Ok(()); }
+    let url = url.ok_or("TTF não disponível no Fontsource")?;
+    let bytes = download_with_progress(&app, "Fontsource", &format!("{}:{}", package, selected), &url).await?;
+    let temp = path.with_extension("tmp"); std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?; std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    state.db.set_font_origin(path_text.clone(), "Fontsource".into(), license.clone()).await.map_err(|e| e.to_string())?;
+    state.db.audit_online_import("Fontsource".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
+    let folder = data.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
 }
 
 // DaFont
 #[command]
-async fn intercept_dafont_download(state: State<'_, AppState>, zip_path: String) -> Result<(), String> {
-    // Extrair ZIP, indexar, detectar licença
-    Ok(())
+pub async fn intercept_dafont_download(state: State<'_, AppState>, zip_path: String) -> Result<crate::sidecar::DaFontImportResult, String> {
+    let output = directories::ProjectDirs::from("com", "crispypixel", "letra").ok_or("Pasta de dados indisponível")?.data_dir().join("imports").join("dafont");
+    let imported = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.import_dafont_zip(std::path::PathBuf::from(zip_path.clone()), output.clone()).await.map_err(|e| e.to_string())?;
+    let license = imported.license.as_deref().unwrap_or("Verificar licença").to_string();
+    for path in &imported.imported { state.db.set_font_origin(path.clone(), "DaFont".into(), license.clone()).await.map_err(|e| e.to_string())?; }
+    state.db.audit_import("DaFont".into(), Some(zip_path), imported.imported.len() as i64, imported.ignored.len() as i64).await.map_err(|e| e.to_string())?;
+    let folder = output.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
+    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())?;
+    Ok(imported)
 }
 
 // System
 #[command]
-async fn open_folder_dialog(app: AppHandle) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    let path = app.dialog().file().pick_folder().blocking_get();
+pub async fn open_folder_dialog(app: AppHandle) -> Result<Option<String>, String> {
+    let path = app.dialog().file().blocking_pick_folder();
     Ok(path.map(|p| p.to_string()))
 }
 
 #[command]
-async fn open_file_dialog(app: AppHandle, filters: Vec<(String, Vec<String>)>) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
+pub async fn open_file_dialog(app: AppHandle, filters: Vec<(String, Vec<String>)>) -> Result<Option<String>, String> {
     let mut dialog = app.dialog().file();
     for (name, exts) in filters {
-        dialog = dialog.add_filter(name, &exts);
+        dialog = dialog.add_filter(name, &exts.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     }
-    let path = dialog.pick_file().blocking_get();
+    let path = dialog.blocking_pick_file();
     Ok(path.map(|p| p.to_string()))
 }
 
 #[command]
-async fn save_file_dialog(app: AppHandle, default_name: String, filters: Vec<(String, Vec<String>)>) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
+pub async fn save_file_dialog(app: AppHandle, default_name: String, filters: Vec<(String, Vec<String>)>) -> Result<Option<String>, String> {
     let mut dialog = app.dialog().file();
     for (name, exts) in filters {
-        dialog = dialog.add_filter(name, &exts);
+        dialog = dialog.add_filter(name, &exts.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     }
-    let path = dialog.save_file().blocking_get();
+    let path = dialog.blocking_save_file();
     Ok(path.map(|p| p.to_string()))
 }
 
 #[command]
-async fn show_in_folder(path: String) -> Result<(), String> {
-    tauri::plugin_shell::open(&std::path::Path::new(&path).parent().unwrap(), None).map_err(|e| e.to_string())
+pub async fn show_in_folder(path: String) -> Result<(), String> {
+    let parent = std::path::Path::new(&path).parent().unwrap_or(std::path::Path::new("."));
+    opener::open(parent).map_err(|e| e.to_string())
 }
 
 #[command]
-async fn copy_to_clipboard(text: String) -> Result<(), String> {
-    use tauri_plugin_clipboard::ClipboardExt;
-    tauri::plugin_clipboard::ClipboardManager::write_text(text).map_err(|e| e.to_string())
+pub async fn copy_to_clipboard(text: String, app: AppHandle) -> Result<(), String> {
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
+
+#[command]
+pub async fn list_activation_entries(state: State<'_, AppState>) -> Result<Vec<crate::activation::ActivationEntry>, String> {
+    state.activation.list_entries(&state.db).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn import_activation_font(state: State<'_, AppState>, path: String) -> Result<i64, String> {
+    crate::activation::import_activation_font(&state.db, path).await.map_err(|e| e.to_string())
+}
+
+
+async fn refresh_watchers(state: &AppState) -> Result<(), String> {
+    let folders=state.db.list_folders().await.map_err(|e|e.to_string())?;
+    state.indexer.start_watching(folders.into_iter().filter(|f|f.watch).map(|f|PathBuf::from(f.path)).collect()).await.map_err(|e|e.to_string())
+}
+
+#[command]
+pub async fn list_library_faces(state: State<'_, AppState>) -> Result<Vec<crate::db::LibraryFace>, String> {
+    state.db.library_faces().await.map_err(|e|e.to_string())
 }

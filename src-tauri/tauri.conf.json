@@ -22,24 +22,15 @@
         "fullscreen": false,
         "decorations": true,
         "transparent": false,
-        "visible": false,
-        "theme": "default"
-      }
+        "visible": true
+        }
     ],
     "security": {
       "csp": "default-src 'self' data: https://fonts.googleapis.com https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://api.github.com https://raw.githubusercontent.com;"
     },
     "trayIcon": {
       "iconPath": "icons/tray-icon.png",
-      "iconAsTemplate": true,
-      "menu": [
-        { "id": "show", "text": "Mostrar Letra", "enabled": true },
-        { "id": "separator1", "text": "", "enabled": false },
-        { "id": "activate-pinned", "text": "Ativar fontes fixadas", "enabled": true },
-        { "id": "deactivate-all", "text": "Desativar todas", "enabled": true },
-        { "id": "separator2", "text": "", "enabled": false },
-        { "id": "quit", "text": "Sair", "enabled": true }
-      ]
+      "iconAsTemplate": true
     }
   },
   "bundle": {
@@ -60,26 +51,16 @@
       "nsis": {
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
-        "installMode": "perUser",
-        "allowToChangeInstallPath": true,
-        "createDesktopShortcut": true,
-        "createStartMenuShortcut": true,
-        "shortcutName": "Letra",
-        "licenseFile": "LICENSE",
-        "displayLanguageSelector": false,
+        "installMode": "currentUser",
         "languages": ["Portuguese (Brazil)"]
-      },
-      "certificateThumbprint": "",
-      "digestAlgorithm": "sha256",
-      "timestampUrl": "http://timestamp.digicert.com"
+      }
     },
     "macOS": {
       "entitlements": null,
       "exceptionDomain": "",
       "frameworks": [],
       "providerShortName": null,
-      "signingIdentity": null,
-      "category": "public.app-category.developer-tools"
+      "signingIdentity": null
     },
     "longDescription": "Letra — Gerenciador, editor e conversor de fontes para Windows. Suas fontes, na mão.",
     "shortDescription": "Gerenciador de fontes para designers",
@@ -87,13 +68,12 @@
     "licenseFile": "LICENSE",
     "copyright": "© 2026 CrispyPixel",
     "category": "DeveloperTools",
-    "externalBin": ["letra-tools.exe"]
+    "externalBin": ["binaries/letra-tools"]
   },
   "plugins": {
     "fs": {
-      "scope": {
-        "allowed": ["$APPDATA/Letra/*", "$TEMP/letra-*"]
-      }
+      "requireLiteralLeadingDot": true,
+      "scopeDroppedPaths": false
     },
     "updater": {
       "active": true,

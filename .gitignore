@@ -1,0 +1,31 @@
+# Segredos — nunca commitar
+*.key
+*.senha
+*API KEY*.txt
+.env
+.env.*
+
+# Dependências e builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+src-tauri/*.exe
+sidecar/build/
+sidecar/dist/
+sidecar/__pycache__/
+__pycache__/
+portable_letra/
+letra-instaladores/
+letra-instaladores.zip
+
+# Instaladores e binários de terceiros
+*.msi
+webview2_runtime.exe
+webview2loader.dll
+
+# Logs e saídas de validação
+*.log
+src-tauri/*_output.txt
+validation-profile/

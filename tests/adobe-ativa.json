@@ -1,0 +1,29 @@
+[
+  {
+    "App": "Photoshop",
+    "Version": "28.2.0",
+    "Stage": "ativa",
+    "Found": true,
+    "Matches": "LetraProbe9F32C1",
+    "Seconds": 37.8,
+    "Error": null
+  },
+  {
+    "App": "Illustrator",
+    "Version": "31.0.0",
+    "Stage": "ativa",
+    "Found": true,
+    "Matches": "LetraProbe9F32C1-Regular",
+    "Seconds": 2.9,
+    "Error": null
+  },
+  {
+    "App": "InDesign",
+    "Version": "22.0.0.104",
+    "Stage": "ativa",
+    "Found": true,
+    "Matches": "LetraProbe9F32C1\tRegular",
+    "Seconds": 0.1,
+    "Error": null
+  }
+]

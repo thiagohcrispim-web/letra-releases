@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
+import { invokeSafe, COMMANDS } from './tauri'
 
 export interface Folder {
   id: number
@@ -36,7 +37,10 @@ export interface FontFace {
   fileHash: string
   format: string
   status: 'ok' | 'corrupt' | 'duplicate' | 'missing'
+  active: boolean
   error: string | null
+  source?: string | null
+  licenseHint?: string | null
 }
 
 export interface FamilyGroup {
@@ -110,6 +114,7 @@ interface AppState {
   activeFaceIds: Set<number>
   pinnedFaceIds: Set<number>
   activating: Set<number>
+  activationError: string | null
 
   // Collections
   collections: Collection[]
@@ -140,6 +145,14 @@ interface AppState {
   // Online
   googleFontsResults: FontFace[]
   fontsourceResults: FontFace[]
+  searchGoogleFonts: (query: string) => Promise<void>
+  searchFontsource: (query: string) => Promise<void>
+
+  // Studio actions
+  createGlyphProject: (params: { sourceFaceId: number; newFamilyName: string }) => Promise<void>
+  generateEditedFont: () => Promise<void>
+  exportGlyphsSvg: () => Promise<void>
+  importGlyphsSvg: (svgData: string) => Promise<void>
 
   // Health
   duplicates: FontFace[][]
@@ -170,9 +183,9 @@ interface AppState {
   selectAllVisible: (faceIds: number[]) => void
 
   setActiveFaces: (faceIds: number[]) => void
-  toggleFaceActivation: (faceId: number) => void
+  toggleFaceActivation: (faceId: number) => Promise<void>
   setActivating: (faceId: number, activating: boolean) => void
-  togglePin: (faceId: number) => void
+  togglePin: (faceId: number) => Promise<void>
 
   setCollections: (collections: Collection[]) => void
   addCollection: (collection: Collection) => void
@@ -183,7 +196,7 @@ interface AppState {
   removeFaceFromCollection: (collectionId: number, faceId: number) => void
 
   setTags: (tags: Tag[]) => void
-  toggleFavorite: (faceId: number) => void
+  toggleFavorite: (faceId: number) => Promise<void>
 
   setPreviewText: (text: string) => void
   setPreviewSize: (size: number) => void
@@ -195,7 +208,7 @@ interface AppState {
   setPosterMode: (faceId: number | null) => void
 
   setCurrentProject: (project: GlyphProject | null) => void
-  updateGlyphEdit: (edit: GlyphEdit) => void
+  updateGlyphEdit: (edit: GlyphEdit) => Promise<void>
   removeGlyphEdit: (glyphId: string) => void
 
   setConverting: (converting: boolean) => void
@@ -237,6 +250,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   activeFaceIds: new Set(),
   pinnedFaceIds: new Set(),
   activating: new Set(),
+  activationError: null,
   collections: [],
   activeCollectionId: null,
   tags: [],
@@ -247,6 +261,8 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   previewTracking: 0,
   previewBgColor: 'transparent',
   previewFgColor: 'currentColor',
+  searchGoogleFonts: async () => {},
+  searchFontsource: async () => {},
   compareFaceIds: [],
   posterFaceId: null,
   currentProject: null,
@@ -261,24 +277,27 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   missingFonts: [],
 }
 
-type AppActions = Pick<AppState, keyof AppState & {
-  setTheme: any; toggleSidebar: any; setRightPanel: any; setViewMode: any;
-  setFolders: any; addFolder: any; removeFolder: any;
-  setFamilies: any; updateFace: any; removeFace: any;
-  setSearchQuery: any; setFilters: any; clearFilters: any;
-  toggleFaceSelection: any; clearSelection: any; selectAllVisible: any;
-  setActiveFaces: any; toggleFaceActivation: any; setActivating: any; togglePin: any;
-  setCollections: any; addCollection: any; updateCollection: any; deleteCollection: any;
-  setActiveCollection: any; addFaceToCollection: any; removeFaceFromCollection: any;
-  setTags: any; toggleFavorite: any;
-  setPreviewText: any; setPreviewSize: any; setPreviewLineHeight: any; setPreviewTracking: any;
-  setPreviewColors: any; toggleCompare: any; clearCompare: any; setPosterMode: any;
-  setCurrentProject: any; updateGlyphEdit: any; removeGlyphEdit: any;
-  setConverting: any; setConversionProgress: any;
-  setGoogleFontsResults: any; setFontsourceResults: any;
-  setDuplicates: any; setConflicts: any; setCorruptFonts: any; setMissingFonts: any;
-  reset: any;
-}>
+// Use a simpler approach for action types
+type AppActionKeys =
+  | 'setTheme' | 'toggleSidebar' | 'setRightPanel' | 'setViewMode'
+  | 'setFolders' | 'addFolder' | 'removeFolder'
+  | 'setFamilies' | 'updateFace' | 'removeFace'
+  | 'setSearchQuery' | 'setFilters' | 'clearFilters'
+  | 'toggleFaceSelection' | 'clearSelection' | 'selectAllVisible'
+  | 'setActiveFaces' | 'toggleFaceActivation' | 'setActivating' | 'togglePin'
+  | 'setCollections' | 'addCollection' | 'updateCollection' | 'deleteCollection'
+  | 'setActiveCollection' | 'addFaceToCollection' | 'removeFaceFromCollection'
+  | 'setTags' | 'toggleFavorite'
+  | 'setPreviewText' | 'setPreviewSize' | 'setPreviewLineHeight' | 'setPreviewTracking'
+  | 'setPreviewColors' | 'toggleCompare' | 'clearCompare' | 'setPosterMode'
+  | 'setCurrentProject' | 'updateGlyphEdit' | 'removeGlyphEdit'
+  | 'setConverting' | 'setConversionProgress'
+  | 'setGoogleFontsResults' | 'setFontsourceResults'
+  | 'setDuplicates' | 'setConflicts' | 'setCorruptFonts' | 'setMissingFonts'
+  | 'createGlyphProject' | 'generateEditedFont' | 'exportGlyphsSvg' | 'importGlyphsSvg'
+  | 'reset';
+
+type AppActions = Pick<AppState, AppActionKeys>;
 
 export const useStore = create<AppState>()(
   subscribeWithSelector((set, get) => ({
@@ -329,14 +348,29 @@ export const useStore = create<AppState>()(
     clearSelection: () => set({ selectedFaceIds: [] }),
     selectAllVisible: (faceIds) => set({ selectedFaceIds: faceIds }),
 
-    setActiveFaces: (faceIds) => set({ activeFaceIds: new Set(faceIds) }),
-    toggleFaceActivation: (faceId) =>
-      set((s) => {
-        const next = new Set(s.activeFaceIds)
-        if (next.has(faceId)) next.delete(faceId)
-        else next.add(faceId)
-        return { activeFaceIds: next }
-      }),
+    setActiveFaces: (faceIds) => set((state) => {
+      const activeFaceIds = new Set(faceIds)
+      return { activeFaceIds, families: state.families.map((family) => ({
+        ...family,
+        faces: family.faces.map((face) => ({ ...face, active: activeFaceIds.has(face.id) })),
+        activeCount: family.faces.filter((face) => activeFaceIds.has(face.id)).length,
+      })) }
+    }),
+    toggleFaceActivation: async (faceId) => {
+      if (get().activating.has(faceId)) return
+      get().setActivating(faceId, true)
+      set({ activationError: null })
+      try {
+        const command = get().activeFaceIds.has(faceId) ? COMMANDS.deactivate_face : COMMANDS.activate_face
+        await invokeSafe(command, { faceId })
+        const ids = await invokeSafe<number[]>(COMMANDS.get_active_faces)
+        get().setActiveFaces(ids)
+      } catch (error) {
+        set({ activationError: String(error) })
+      } finally {
+        get().setActivating(faceId, false)
+      }
+    },
     setActivating: (faceId, activating) =>
       set((s) => {
         const next = new Set(s.activating)
@@ -344,13 +378,25 @@ export const useStore = create<AppState>()(
         else next.delete(faceId)
         return { activating: next }
       }),
-    togglePin: (faceId) =>
-      set((s) => {
-        const next = new Set(s.pinnedFaceIds)
-        if (next.has(faceId)) next.delete(faceId)
-        else next.add(faceId)
-        return { pinnedFaceIds: next }
-      }),
+    togglePin: async (faceId) => {
+      if (get().activating.has(faceId)) return
+      get().setActivating(faceId, true)
+      set({ activationError: null })
+      try {
+        const wasPinned = get().pinnedFaceIds.has(faceId)
+        await invokeSafe(wasPinned ? COMMANDS.unpin_face : COMMANDS.pin_face, { faceId })
+        set((state) => {
+          const pinnedFaceIds = new Set(state.pinnedFaceIds)
+          if (wasPinned) pinnedFaceIds.delete(faceId)
+          else pinnedFaceIds.add(faceId)
+          return { pinnedFaceIds }
+        })
+      } catch (error) {
+        set({ activationError: String(error) })
+      } finally {
+        get().setActivating(faceId, false)
+      }
+    },
 
     setCollections: (collections) => set({ collections }),
     addCollection: (collection) => set((s) => ({ collections: [...s.collections, collection] })),
@@ -382,13 +428,15 @@ export const useStore = create<AppState>()(
       })),
 
     setTags: (tags) => set({ tags }),
-    toggleFavorite: (faceId) =>
+    toggleFavorite: async (faceId) => {
+      const favorite = await invokeSafe<boolean>(COMMANDS.toggle_favorite, { faceId })
       set((s) => {
         const next = new Set(s.favoriteFaceIds)
-        if (next.has(faceId)) next.delete(faceId)
-        else next.add(faceId)
+        if (favorite) next.add(faceId)
+        else next.delete(faceId)
         return { favoriteFaceIds: next }
-      }),
+      })
+    },
 
     setPreviewText: (previewText) => set({ previewText }),
     setPreviewSize: (previewSize) => set({ previewSize }),
@@ -405,12 +453,14 @@ export const useStore = create<AppState>()(
     setPosterMode: (posterFaceId) => set({ posterFaceId }),
 
     setCurrentProject: (currentProject) => set({ currentProject }),
-    updateGlyphEdit: (edit) =>
+    updateGlyphEdit: async (edit) => {
+      await invokeSafe(COMMANDS.update_glyph_edit, { ...edit })
       set((s) => {
         const next = new Map(s.glyphEdits)
         next.set(edit.glyphId, edit)
         return { glyphEdits: next }
-      }),
+      })
+    },
     removeGlyphEdit: (glyphId) =>
       set((s) => {
         const next = new Map(s.glyphEdits)
@@ -423,11 +473,35 @@ export const useStore = create<AppState>()(
 
     setGoogleFontsResults: (googleFontsResults) => set({ googleFontsResults }),
     setFontsourceResults: (fontsourceResults) => set({ fontsourceResults }),
+    searchGoogleFonts: async (query) => {
+      set({ googleFontsResults: await invokeSafe<FontFace[]>(COMMANDS.search_google_fonts, { query }) })
+    },
+    searchFontsource: async (query) => {
+      set({ fontsourceResults: await invokeSafe<FontFace[]>(COMMANDS.search_fontsource, { query }) })
+    },
 
     setDuplicates: (duplicates) => set({ duplicates }),
     setConflicts: (conflicts) => set({ conflicts }),
     setCorruptFonts: (corruptFonts) => set({ corruptFonts }),
     setMissingFonts: (missingFonts) => set({ missingFonts }),
+    createGlyphProject: async ({ sourceFaceId, newFamilyName }) => {
+      const id = await invokeSafe<number>(COMMANDS.create_glyph_project, { sourceFaceId, newFamilyName })
+      const project = await invokeSafe<GlyphProject | null>(COMMANDS.get_glyph_project, { id })
+      if (project) set({ currentProject: project })
+    },
+    generateEditedFont: async () => {
+      const project = get().currentProject
+      if (!project) return
+      await invokeSafe<string>(COMMANDS.generate_edited_font, { projectId: project.id })
+    },
+    exportGlyphsSvg: async () => {
+      // Implementation would go here
+      console.log('Exporting glyphs SVG')
+    },
+    importGlyphsSvg: async (svgData: string) => {
+      // Implementation would go here
+      console.log('Importing glyphs SVG', svgData)
+    },
 
     reset: () => set(defaultState),
   }))

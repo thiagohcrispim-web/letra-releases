@@ -1,9 +1,11 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useRef, useMemo } from 'react'
+import { useRef, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Search, Filter, ChevronDown, ChevronRight, Eye, Grid, List, Maximize2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Button, Chip, Toggle, Slider, Select, Input } from '@components'
+import { Button, Chip, Toggle, Select } from '@components'
 import { useStore } from '@lib/store'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
 
 const CLASSIFICATIONS = [
   { value: 'serif', label: 'Serif' },
@@ -15,6 +17,7 @@ const CLASSIFICATIONS = [
 ]
 
 export function Library() {
+  const navigate = useNavigate()
   const {
     families,
     searchQuery,
@@ -33,15 +36,9 @@ export function Library() {
     toggleFavorite,
     activating,
   } = useStore()
+  const [adding, setAdding] = useState(false)
 
   const listRef = useRef<HTMLDivElement>(null)
-  const rowVirtualizer = useVirtualizer({
-    count: families.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: () => 56,
-    overscan: 10,
-  })
-
   const filteredFamilies = useMemo(() => {
     let result = families
     if (searchQuery) {
@@ -62,6 +59,17 @@ export function Library() {
     }
     return result
   }, [families, searchQuery, filters])
+
+  const rowHeight = viewMode === 'list' ? 56 : viewMode === 'grid' ? 104 : 168
+  const rowVirtualizer = useVirtualizer({ count: filteredFamilies.length, getScrollElement: () => listRef.current, estimateSize: () => rowHeight, overscan: 10 })
+  const addFolder = async () => {
+    if (adding) return
+    setAdding(true)
+    try {
+      const path = await invokeSafe<string | null>(COMMANDS.open_folder_dialog)
+      if (path) await invokeSafe(COMMANDS.add_folder, { path, watch: true })
+    } finally { setAdding(false) }
+  }
 
   const hasActiveFilters = filters.classification.length > 0 || filters.variableOnly || filters.activeOnly || filters.favoritesOnly
 
@@ -155,6 +163,8 @@ export function Library() {
             <FamilyRow
               key={filteredFamilies[virtualRow.index].family}
               family={filteredFamilies[virtualRow.index]}
+              viewMode={viewMode}
+              onPreview={() => navigate('/preview')}
               style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: `${virtualRow.size}px`, transform: `translateY(${virtualRow.start}px)` }}
             />
           ))}
@@ -175,7 +185,7 @@ export function Library() {
             {searchQuery || hasActiveFilters ? 'Tente ajustar sua busca ou filtros' : 'Arraste uma pasta de fontes aqui para começar'}
           </p>
           {(!searchQuery && !hasActiveFilters) && (
-            <Button variant="primary" onClick={() => {}}>Adicionar pasta</Button>
+            <Button variant="primary" onClick={addFolder} disabled={adding}>{adding ? 'Adicionando…' : 'Adicionar pasta'}</Button>
           )}
         </div>
       )}
@@ -185,10 +195,12 @@ export function Library() {
 
 interface FamilyRowProps {
   family: ReturnType<typeof useStore.getState>['families'][0]
+  viewMode: 'list' | 'grid' | 'poster'
+  onPreview: () => void
   style: React.CSSProperties
 }
 
-function FamilyRow({ family, style }: FamilyRowProps) {
+function FamilyRow({ family, viewMode, onPreview, style }: FamilyRowProps) {
   const {
     activeFaceIds,
     toggleFaceActivation,
@@ -198,7 +210,17 @@ function FamilyRow({ family, style }: FamilyRowProps) {
     activating,
     selectedFaceIds,
     toggleFaceSelection,
+    toggleCompare,
+    compareFaceIds,
+    setPosterMode,
   } = useStore()
+  const toggleFamilyActivation = async () => {
+    const isFullyActive = family.faces.every((face) => activeFaceIds.has(face.id))
+    await invokeSafe(isFullyActive ? COMMANDS.deactivate_family : COMMANDS.activate_family, {
+      faces: family.faces.map((face) => [face.id, face.filePath]),
+    })
+    useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
+  }
 
   const isActive = family.activeCount > 0 && family.activeCount === family.faceCount
   const isPartiallyActive = family.activeCount > 0 && family.activeCount < family.faceCount
@@ -211,7 +233,9 @@ function FamilyRow({ family, style }: FamilyRowProps) {
     <div
       style={style}
       className={clsx(
-        'flex items-center gap-3 px-4 py-2 border-b border-border/50',
+        'flex gap-3 px-4 py-2 border-b border-border/50',
+        viewMode === 'list' ? 'items-center' : 'items-start',
+        viewMode === 'poster' && 'bg-bg-elevated/30',
         'hover:bg-bg-hover transition-fast',
         isSelected && 'bg-accent-muted/50'
       )}
@@ -245,10 +269,19 @@ function FamilyRow({ family, style }: FamilyRowProps) {
       </div>
 
       <div className="flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={onPreview} aria-label={`Abrir prévia de ${family.family}`}>
+          <Eye size={16} />
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => { toggleCompare(family.faces[0].id); onPreview() }} aria-label={`Comparar ${family.family}`} aria-pressed={compareFaceIds.includes(family.faces[0].id)}>
+          <ChevronRight size={16} />
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => { setPosterMode(family.faces[0].id); onPreview() }} aria-label={`Abrir pôster de ${family.family}`}>
+          <Maximize2 size={16} />
+        </Button>
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toggleFavorite(family.faces[0].id)}
+          onClick={() => toggleFavorite(family.faces[0].id).catch(console.error)}
           aria-label={isFavorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
           aria-pressed={isFavorite}
         >
@@ -260,7 +293,7 @@ function FamilyRow({ family, style }: FamilyRowProps) {
         <Button
           variant={isActive || isPartiallyActive ? 'primary' : 'ghost'}
           size="sm"
-          onClick={() => toggleFaceActivation(family.faces[0].id)}
+          onClick={() => toggleFamilyActivation().catch(console.error)}
           disabled={isActivating}
           aria-label={isActive ? 'Desativar família' : 'Ativar família'}
           aria-pressed={isActive || isPartiallyActive}
@@ -278,7 +311,8 @@ function FamilyRow({ family, style }: FamilyRowProps) {
         </Button>
 
         {isPinned && (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent" aria-label="Fixada" title="Fixada - ativa ao iniciar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent" aria-label="Fixada">
+  <title>Fixada - ativa ao iniciar</title>
             <path d="M12 17v5M9 12h6M9 12a9 9 0 0 1 6 0M12 23a10 10 0 1 0 0-20 10 10 0 0 0 0 20z" />
           </svg>
         )}

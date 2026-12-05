@@ -1,15 +1,31 @@
 import { clsx } from 'clsx'
-import { forwardRef, InputHTMLAttributes } from 'react'
+import { forwardRef, useId } from 'react'
 
-export interface ToggleProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+export interface ToggleProps {
   label?: string
   description?: string
   size?: 'sm' | 'md' | 'lg'
+  checked?: boolean
+  disabled?: boolean
+  form?: string
+  formAction?: string
+  formEncType?: string
+  formMethod?: string
+  formNoValidate?: boolean
+  formTarget?: string
+  className?: string
+  value?: string
+  name?: string
+  id?: string
+  children?: React.ReactNode
+  style?: React.CSSProperties
+  onChange?: (checked: boolean) => void
 }
 
 export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
-  ({ label, description, size = 'md', className, id, ...props }, ref) => {
-    const toggleId = id || `toggle-${Math.random().toString(36).slice(2)}`
+  ({ label, description, children, size = 'md', className, id, onChange, ...props }, ref) => {
+    const generatedId = useId()
+    const toggleId = id || generatedId
     const labelId = `${toggleId}-label`
     const descId = `${toggleId}-desc`
 
@@ -31,9 +47,13 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
       lg: 'translate-x-7',
     }
 
+    const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+      onChange?.(event.target.checked)
+    }
+
     return (
       <label className={clsx('inline-flex items-start gap-3 cursor-pointer', className)}>
-        <div className="relative flex-shrink-0" role="switch" aria-checked={props.checked} aria-labelledby={labelId} aria-describedby={description ? descId : undefined}>
+        <div className="relative flex-shrink-0">
           <input
             ref={ref}
             type="checkbox"
@@ -41,6 +61,9 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
             className="sr-only"
             role="switch"
             aria-checked={props.checked}
+            aria-labelledby={label ? labelId : undefined}
+            aria-describedby={description ? descId : undefined}
+            onChange={handleChange}
             {...props}
           />
           <span
@@ -63,6 +86,7 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
             />
           </span>
         </div>
+        {children && <span aria-hidden="true">{children}</span>}
         {(label || description) && (
           <div className="pt-1 min-w-0">
             {label && (

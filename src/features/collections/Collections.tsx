@@ -1,14 +1,14 @@
+import { useEffect, useState } from 'react'
 import { useStore } from '@lib/store'
-import { Plus, FolderPlus, Trash2, Edit2, Gripple } from 'lucide-react'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { Plus, FolderPlus, Trash2, Edit2, Grid, Grip } from 'lucide-react'
 import { Button, Chip, Input } from '@components'
 import { clsx } from 'clsx'
 
 export function Collections() {
   const {
     collections,
-    addCollection,
-    updateCollection,
-    deleteCollection,
+    setCollections,
     activeCollectionId,
     setActiveCollection,
     addFaceToCollection,
@@ -21,24 +21,14 @@ export function Collections() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editName, setEditName] = useState('')
 
-  const handleCreate = () => {
+  const refresh = async () => setCollections(await invokeSafe<any[]>(COMMANDS.list_collections))
+  useEffect(() => { refresh().catch(console.error) }, [])
+  const handleCreate = async () => {
     if (!newCollectionName.trim()) return
-    addCollection({
-      id: Date.now(),
-      name: newCollectionName.trim(),
-      color: '#e87d1a',
-      icon: null,
-      sortOrder: collections.length,
-      createdAt: new Date().toISOString(),
-      faceIds: selectedFaceIds,
-    })
+    const id = await invokeSafe<number>(COMMANDS.create_collection, { name: newCollectionName.trim(), color: '#e87d1a', icon: null })
+    await Promise.all(selectedFaceIds.map((faceId) => invokeSafe(COMMANDS.add_face_to_collection, { collectionId: id, faceId })))
+    await refresh()
     setNewCollectionName('')
-  }
-
-  const handleDelete = (id: number) => {
-    if (window.confirm('Excluir esta coleção? As fontes não serão afetadas.')) {
-      deleteCollection(id)
-    }
   }
 
   return (
@@ -103,7 +93,7 @@ export function Collections() {
             <CollectionDetail collectionId={activeCollectionId} />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center text-muted">
-              <Gripple size={48} className="mb-4 opacity-30" />
+              <Grip size={48} className="mb-4 opacity-30" />
               <h3 className="text-lg font-medium mb-1">Selecione uma coleção</h3>
               <p className="text-sm">Ou crie uma nova acima</p>
             </div>
@@ -115,7 +105,7 @@ export function Collections() {
 }
 
 function CollectionDetail({ collectionId }: { collectionId: number }) {
-  const { collections, updateCollection, deleteCollection, removeFaceFromCollection, families } = useStore()
+  const { collections, setCollections, setActiveCollection, setActiveFaces, families } = useStore()
   const collection = collections.find((c) => c.id === collectionId)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(collection?.name || '')
@@ -128,9 +118,15 @@ function CollectionDetail({ collectionId }: { collectionId: number }) {
 
   const handleSave = () => {
     if (name.trim()) {
-      updateCollection(collectionId, { name: name.trim() })
+      invokeSafe(COMMANDS.update_collection, { id: collectionId, name: name.trim(), color: null, icon: null })
+        .then(() => invokeSafe<any[]>(COMMANDS.list_collections)).then(setCollections).catch(console.error)
       setEditing(false)
     }
+  }
+  const toggleActivation = async () => {
+    const anyActive = collection.faceIds.some((id) => useStore.getState().activeFaceIds.has(id))
+    await invokeSafe(anyActive ? COMMANDS.deactivate_collection : COMMANDS.activate_collection, { collectionId })
+    setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
   }
 
   return (
@@ -152,10 +148,13 @@ function CollectionDetail({ collectionId }: { collectionId: number }) {
           <span className="text-sm text-muted">{faces.length} fontes</span>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => toggleActivation().catch(console.error)}>
+            {collection.faceIds.some((id) => useStore.getState().activeFaceIds.has(id)) ? 'Desativar' : 'Ativar'}
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => setEditing(!editing)}>
             {editing ? 'Salvar' : 'Editar'}
           </Button>
-          <Button variant="danger" size="sm" onClick={() => deleteCollection(collectionId)}>
+          <Button variant="danger" size="sm" onClick={() => invokeSafe(COMMANDS.delete_collection, { id: collectionId }).then(() => { setActiveCollection(null); return invokeSafe<any[]>(COMMANDS.list_collections) }).then(setCollections).catch(console.error)}>
             <Trash2 size={16} /> Excluir
           </Button>
         </div>
@@ -174,7 +173,7 @@ function CollectionDetail({ collectionId }: { collectionId: number }) {
                 <p className="font-medium truncate">{face.family}</p>
                 <p className="text-sm text-muted truncate">{face.subfamily}</p>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => removeFaceFromCollection(collectionId, face.id)} aria-label="Remover da coleção">
+              <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.remove_face_from_collection, { collectionId, faceId: face.id }).then(() => invokeSafe<any[]>(COMMANDS.list_collections)).then(setCollections).catch(console.error)} aria-label="Remover da coleção">
                 <Trash2 size={16} />
               </Button>
             </div>
@@ -185,4 +184,3 @@ function CollectionDetail({ collectionId }: { collectionId: number }) {
   )
 }
 
-import { useState } from 'react'

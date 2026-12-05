@@ -1,98 +1,31 @@
-<#
-.SYNOPSIS
-    Build do sidecar letra-tools.exe via PyInstaller
-
-.DESCRIPTION
-    Empacota o Python + fontTools como um executável standalone
-    para ser distribuído junto com o app Tauri (externalBin).
-
-.NOTES
-    Requer: Python 3.11+, PyInstaller, fontTools, brotli
-#>
-
+﻿# Build reproduzível pelo interpretador selecionado, preservando stdout/stderr.
 param(
     [string]$PythonPath = "python",
     [string]$OutputDir = "dist"
 )
-
-Write-Host "=== Letra Sidecar Build ===" -ForegroundColor Cyan
-
-# Verificar Python
-$pythonVersion = & $PythonPath --version 2>&1
-Write-Host "Python: $pythonVersion"
-
-# Instalar dependências
-Write-Host "`nInstalando dependências..." -ForegroundColor Yellow
-& $PythonPath -m pip install --upgrade pip
-& $PythonPath -m pip install fonttools brotli pyinstaller
-
-# Verificar fontTools
-try {
-    & $PythonPath -c "from fontTools.ttLib import TTFont; print('fontTools OK')"
-} catch {
-    Write-Error "fontTools não instalado corretamente"
-    exit 1
+$ErrorActionPreference = "Stop"
+& $PythonPath -c "import fontTools, brotli, PyInstaller; print('fontTools', fontTools.__version__, 'PyInstaller', PyInstaller.__version__)"
+if ($LASTEXITCODE -ne 0) { throw "Instale fonttools, brotli e pyinstaller no Python selecionado." }
+$outputPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $OutputDir))
+$sidecarRoot = [IO.Path]::GetFullPath($PSScriptRoot) + [IO.Path]::DirectorySeparatorChar
+if (-not $outputPath.StartsWith($sidecarRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "A saída deve ficar dentro da pasta sidecar."
 }
-
-# Criar diretório de saída
-$outputPath = Join-Path $PSScriptRoot $OutputDir
-if (Test-Path $outputPath) {
-    Remove-Item $outputPath -Recurse -Force
-}
-New-Item -ItemType Directory -Path $outputPath | Out-Null
-
-# Build com PyInstaller
-Write-Host "`nCompilando com PyInstaller..." -ForegroundColor Yellow
-$scriptPath = Join-Path $PSScriptRoot "letra_tools.py"
-
-$pyInstallerArgs = @(
-    "--onefile",
-    "--name", "letra-tools",
-    "--distpath", $outputPath,
-    "--workpath", (Join-Path $PSScriptRoot "build"),
-    "--specpath", $PSScriptRoot,
-    "--clean",
-    "--noconfirm",
-    "--strip",
-    "--optimize", "2",
-    "--hidden-import", "fontTools.ttLib",
-    "--hidden-import", "fontTools.subset",
-    "--hidden-import", "fontTools.varLib",
-    "--hidden-import", "fontTools.pens.svgPathPen",
-    "--hidden-import", "fontTools.pens.transformPen",
-    "--hidden-import", "fontTools.misc.transform",
-    "--hidden-import", "fontTools.ttLib.tables._c_m_a_p",
-    "--hidden-import", "fontTools.ttLib.tables._n_a_m_e",
-    "--hidden-import", "fontTools.unicode",
-    "--hidden-import", "fontTools.cu2qu",
-    "--hidden-import", "brotli",
-    $scriptPath
-)
-
-& pyinstaller @pyInstallerArgs
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Falha no PyInstaller"
-    exit 1
-}
-
-# Verificar executável
+# Não remover diretórios de saída: PyInstaller substitui apenas o artefato gerado.
+New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
+& $PythonPath -m PyInstaller --onefile --console --name letra-tools `
+    --distpath $outputPath --workpath (Join-Path $PSScriptRoot "build") `
+    --specpath $PSScriptRoot --clean --noconfirm `
+    --collect-submodules fontTools.ttLib.tables --hidden-import brotli `
+    (Join-Path $PSScriptRoot "letra_tools.py")
+if ($LASTEXITCODE -ne 0) { throw "Falha no PyInstaller." }
 $exePath = Join-Path $outputPath "letra-tools.exe"
-if (Test-Path $exePath) {
-    $size = (Get-Item $exePath).Length / 1MB
-    Write-Host "`n✓ Build concluído!" -ForegroundColor Green
-    Write-Host "Executável: $exePath"
-    Write-Host "Tamanho: $([math]::Round($size, 1)) MB"
-    
-    # Testar
-    Write-Host "`nTestando..."
-    & $exePath --version
-    & $exePath convert --help
-} else {
-    Write-Error "Executável não encontrado em $exePath"
-    exit 1
-}
-
-Write-Host "`n=== Próximos passos ===" -ForegroundColor Cyan
-Write-Host "1. Copie $exePath para src-tauri/target/release/ (ou configure externalBin no tauri.conf.json)"
-Write-Host "2. O Tauri vai empacotar junto no instalador"
+& $exePath --version
+if ($LASTEXITCODE -ne 0) { throw "Sidecar empacotado não iniciou." }
+$target = (& rustc -vV | Select-String '^host: ').ToString().Substring(6).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $target) { throw "Não foi possível determinar o target Rust." }
+$binDir = Join-Path $PSScriptRoot "../src-tauri/binaries"
+New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+Copy-Item -LiteralPath $exePath -Destination (Join-Path $binDir "letra-tools-$target.exe") -Force
+Write-Host "Sidecar validado e preparado para externalBin: $exePath"
+Get-Item -LiteralPath $exePath | Select-Object FullName, Length

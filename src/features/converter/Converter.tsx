@@ -3,6 +3,7 @@ import { useStore } from '@lib/store'
 import { FileText, Download, Settings, CheckCircle, AlertCircle, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Chip, Toggle, Select, Slider, Input } from '@components'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
 
 const FORMATS = [
   { value: 'woff2', label: 'WOFF2', desc: 'Melhor compressão para web' },
@@ -19,13 +20,16 @@ const SUBSET_OPTIONS = [
 ] as const
 
 export function Converter() {
-  const [selectedFormats, setSelectedFormats] = useState<FORMATS[0]['value'][]>(['woff2', 'woff'])
-  const [subset, setSubset] = useState<SUBSET_OPTIONS[0]['value']>('latin-ext')
+  const [selectedFormats, setSelectedFormats] = useState<(typeof FORMATS)[number]['value'][]>(['woff2', 'woff'])
+  const [subset, setSubset] = useState<(typeof SUBSET_OPTIONS)[number]['value']>('latin-ext')
   const [customChars, setCustomChars] = useState('')
   const [outputDir, setOutputDir] = useState('')
   const [converting, setConverting] = useState(false)
   const [progress, setProgress] = useState(0)
   const [results, setResults] = useState<any[]>([])
+  const [webKit, setWebKit] = useState(false)
+  const [besideOriginal, setBesideOriginal] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const { families, selectedFaceIds, converting: storeConverting, conversionProgress } = useStore()
 
@@ -38,24 +42,17 @@ export function Converter() {
     setConverting(true)
     setProgress(0)
     setResults([])
+    setError(null)
 
-    // Simular conversão
-    for (let i = 0; i <= 100; i += 10) {
-      await new Promise((r) => setTimeout(r, 100))
-      setProgress(i)
-    }
-
-    const mockResults = facesToConvert.flatMap((face) =>
-      selectedFormats.map((fmt) => ({
-        face,
-        format: fmt,
-        success: true,
-        path: `/converted/${face.family}-${face.subfamily}.${fmt}`,
-        size: Math.floor(Math.random() * 50000) + 10000,
-      }))
-    )
-    setResults(mockResults)
-    setConverting(false)
+    try {
+      let destination = outputDir
+      if (!besideOriginal && !destination) destination = await invokeSafe<string | null>(COMMANDS.open_folder_dialog) || ''
+      if (!besideOriginal && !destination) return
+      const job = await invokeSafe<any>(COMMANDS.convert_fonts, { faceIds: facesToConvert.map((face) => face.id), formats: selectedFormats, subset, customChars: subset === 'custom' ? customChars : null, outputDir: destination })
+      if (webKit) await invokeSafe(COMMANDS.generate_web_kit, { faceIds: facesToConvert.map((face) => face.id), outputDir: destination })
+      setProgress(100)
+      setResults(job.results.map((result: any) => ({ ...result, face: facesToConvert.find((face) => String(face.filePath) === String(result.input)) || facesToConvert[0], size: result.size_after })))
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)) } finally { setConverting(false) }
   }
 
   return (
@@ -133,8 +130,8 @@ export function Converter() {
                 <div className="space-y-2">
                   <Toggle
                     label="Kit Web (CSS + WOFF2 + WOFF)"
-                    checked={false}
-                    onChange={() => {}}
+                    checked={webKit}
+                    onChange={setWebKit}
                     description="Gera fonts.css com @font-face prontos"
                   />
                   <Toggle
@@ -145,8 +142,8 @@ export function Converter() {
                   />
                   <Toggle
                     label="Pasta ao lado do original"
-                    checked={true}
-                     onChange={() => {}}
+                    checked={besideOriginal}
+                     onChange={setBesideOriginal}
                     description="Desmarque para escolher pasta personalizada"
                   />
                 </div>
@@ -174,6 +171,7 @@ export function Converter() {
                   <p className="text-sm text-muted text-center">{progress}%</p>
                 </div>
               )}
+              {error && <p role="alert" className="text-sm text-danger">{error}</p>}
             </>
           )}
         </aside>
@@ -271,7 +269,7 @@ function ResultsList({ results }: { results: any[] }) {
           <p className="text-sm text-muted">{success} sucessos {failed > 0 ? `· ${failed} falharam` : ''}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Chip variant={failed > 0 ? 'danger' : 'success'} size="sm" label={failed > 0 ? 'Com erros' : 'Tudo ok'} />
+          <Chip variant={failed > 0 ? 'danger' : 'default'} size="sm" label={failed > 0 ? 'Com erros' : 'Tudo ok'} />
         </div>
       </div>
 
@@ -290,13 +288,13 @@ function ResultsList({ results }: { results: any[] }) {
                   <p className="text-sm text-muted">{result.format.toUpperCase()} · {formatBytes(result.size)}</p>
                 </div>
               </div>
-              <Button variant="ghost" size="sm">Mostrar na pasta</Button>
+              <Button variant="ghost" size="sm" onClick={() => invokeSafe(COMMANDS.show_in_folder, { path: result.output || result.path }).catch(console.error)}>Mostrar na pasta</Button>
             </div>
           </div>
         ))}
       </div>
 
-      <Button variant="primary" className="w-full mt-4" onClick={() => {}}>
+      <Button variant="primary" className="w-full mt-4" onClick={() => results[0] && invokeSafe(COMMANDS.show_in_folder, { path: results[0].output || results[0].path }).catch(console.error)}>
         Abrir pasta de saída
       </Button>
     </div>

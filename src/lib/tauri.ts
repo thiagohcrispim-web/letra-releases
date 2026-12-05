@@ -1,5 +1,5 @@
-import { invoke, listen, EventCallback, UnlistenFn } from '@tauri-apps/api/core'
-import { convertFileSrc } from '@tauri-apps/api/core'
+import { invoke, convertFileSrc } from '@tauri-apps/api/core'
+import { listen, EventCallback, UnlistenFn } from '@tauri-apps/api/event'
 
 export interface TauriError extends Error {
   code?: string
@@ -45,6 +45,7 @@ export const COMMANDS = {
   // Fonts / Faces
   list_families: 'list_families',
   list_faces: 'list_faces',
+  list_library_faces: 'list_library_faces',
   get_face: 'get_face',
   search_faces: 'search_faces',
 
@@ -56,6 +57,8 @@ export const COMMANDS = {
   activate_collection: 'activate_collection',
   deactivate_collection: 'deactivate_collection',
   get_active_faces: 'get_active_faces',
+  list_activation_entries: 'list_activation_entries',
+  import_activation_font: 'import_activation_font',
   pin_face: 'pin_face',
   unpin_face: 'unpin_face',
 
@@ -78,6 +81,16 @@ export const COMMANDS = {
   find_conflicts: 'find_conflicts',
   list_corrupt: 'list_corrupt',
   list_missing: 'list_missing',
+  remove_missing_face_references: 'remove_missing_face_references',
+  get_health_report: 'get_health_report',
+  ignore_duplicate_file: 'ignore_duplicate_file',
+  reindex_face: 'reindex_face',
+  show_face_in_folder: 'show_face_in_folder',
+  restore_ignored_file: 'restore_ignored_file',
+  list_ignored_files: 'list_ignored_files',
+  export_health_report: 'export_health_report',
+  list_import_history: 'list_import_history',
+  get_imported_font_license: 'get_imported_font_license',
 
   // Preview / Glyphs
   get_glyphs: 'get_glyphs',

@@ -1,5 +1,5 @@
 import { useStore } from '@lib/store'
-import { Moon, Sun, Monitor, HardDrive, Database, Shield, Bell, Wrench, Info, Github, ExternalLink } from 'lucide-react'
+import { Moon, Sun, Monitor, HardDrive, Database, Shield, Bell, Wrench, Info, ExternalLink } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Toggle, Input, Select } from '@components'
 
@@ -185,7 +185,7 @@ export function Settings() {
 
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => {}}>
-                  <Github size={16} className="mr-2" />
+                  <ExternalLink size={16} className="mr-2" />
                   GitHub
                 </Button>
                 <Button variant="outline" onClick={() => {}}>

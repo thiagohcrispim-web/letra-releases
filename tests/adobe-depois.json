@@ -1,0 +1,29 @@
+[
+  {
+    "App": "Photoshop",
+    "Version": "28.2.0",
+    "Stage": "depois",
+    "Found": false,
+    "Matches": "",
+    "Seconds": 33.8,
+    "Error": null
+  },
+  {
+    "App": "Illustrator",
+    "Version": "31.0.0",
+    "Stage": "depois",
+    "Found": false,
+    "Matches": "",
+    "Seconds": 3.0,
+    "Error": null
+  },
+  {
+    "App": "InDesign",
+    "Version": "22.0.0.104",
+    "Stage": "depois",
+    "Found": false,
+    "Matches": "",
+    "Seconds": 0.2,
+    "Error": null
+  }
+]

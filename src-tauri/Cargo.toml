@@ -7,21 +7,20 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/thiagohcrispim-web/letra"
 
-[build-dependencies]
-tauri-build = { version = "2.0", features = [] }
 
 [dependencies]
 # Tauri
-tauri = { version = "2.0", features = ["macros", "updater", "tray-icon", "global-shortcut", "fs", "dialog", "shell", "clipboard"] }
-tauri-plugin-fs = "2.0"
-tauri-plugin-dialog = "2.0"
-tauri-plugin-shell = "2.0"
-tauri-plugin-clipboard = "2.0"
-tauri-plugin-opener = "2.0"
-tauri-plugin-global-shortcut = "2.0"
-tauri-plugin-updater = "2.0"
-tauri-plugin-process = "2.0"
-tauri-plugin-os = "2.0"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-macros = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-os = "2"
 
 # Serialização
 serde = { version = "1.0", features = ["derive"] }
@@ -29,16 +28,16 @@ serde_json = "1.0"
 serde_bytes = "0.11"
 
 # Banco de dados
-rusqlite = { version = "0.32", features = ["bundled", "fts5", "chrono", "uuid"] }
+rusqlite = { version = "0.32", features = ["bundled", "chrono", "uuid", "rusqlite-macros"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.0", features = ["serde", "v4", "v7"] }
 
 # Fontes
 skrifa = "0.6"
-read-fonts = "0.6"
+read-fonts = { version = "0.6", features = ["traversal"] }
 write-fonts = "0.6"
 font-types = "0.6"
-fontspector = "0.6"
+# fontspector = "0.6"  -- não existe, remover quando precisar
 
 # Windows API
 windows = { version = "0.58", features = [
@@ -56,7 +55,7 @@ thiserror = "1.0"
 tracing = { version = "0.1", features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
 rayon = "1.10"
-notify = { version = "6.1", features = ["full"] }
+notify = { version = "6", features = ["serde"] }
 walkdir = "2.0"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 tempfile = "3.10"
@@ -67,7 +66,11 @@ base64 = { version = "0.22", features = ["std"] }
 csscolorparser = "0.3"
 tiny-skia = "0.8"
 kurbo = "0.9"
+opener = "0.6"
 
 # Sidecar
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["full"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

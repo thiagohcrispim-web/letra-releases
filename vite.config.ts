@@ -8,9 +8,13 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@components': path.resolve(__dirname, './src/components'),
+      '@components/*': path.resolve(__dirname, './src/components/*'),
       '@features': path.resolve(__dirname, './src/features'),
+      '@features/*': path.resolve(__dirname, './src/features/*'),
       '@lib': path.resolve(__dirname, './src/lib'),
+      '@lib/*': path.resolve(__dirname, './src/lib/*'),
       '@styles': path.resolve(__dirname, './src/styles'),
+      '@styles/*': path.resolve(__dirname, './src/styles/*'),
     },
   },
   build: {

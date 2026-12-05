@@ -3,9 +3,10 @@ import { clsx } from 'clsx'
 import {
   LayoutDashboard, Search, Layers, ToggleRight, Database, Zap,
   Wrench, Settings, ChevronLeft, ChevronRight, Sun, Moon, Monitor,
-  Font, Box, Heart, Activity, GitCompare, Maximize2, Plus
+  Type, Box, Heart, Activity, GitCompare, Maximize2, Plus
 } from 'lucide-react'
-import { Button, Toggle } from '@components'
+import { Button } from '@components/Button'
+import { Toggle } from '@components/Toggle'
 import { useStore } from '@lib/store'
 
 const NAV_ITEMS = [
@@ -15,13 +16,13 @@ const NAV_ITEMS = [
   { path: '/activation', label: 'Ativação', icon: Zap, shortcut: '3' },
   { path: '/health', label: 'Saúde', icon: Activity, shortcut: '4' },
   { path: '/online', label: 'Online', icon: GitCompare, shortcut: '5' },
-  { path: '/studio', label: 'Studio', icon: Font, shortcut: 'E' },
+  { path: '/studio', label: 'Studio', icon: Type, shortcut: 'E' },
   { path: '/converter', label: 'Converter', icon: Wrench, shortcut: '6' },
   { path: '/settings', label: 'Ajustes', icon: Settings, shortcut: ',' },
 ] as const
 
 const TOOLS = [
-  { path: '/studio', label: 'Studio', icon: Font, description: 'Editor de glifos (E)' },
+  { path: '/studio', label: 'Studio', icon: Type, description: 'Editor de glifos (E)' },
   { path: '/converter', label: 'Converter', icon: Wrench, description: 'Conversão em lote (Ctrl+Shift+E)' },
   { path: '/health', label: 'Saúde', icon: Activity, description: 'Duplicadas, conflitos, corrompidas' },
 ] as const
@@ -37,6 +38,9 @@ export function Layout() {
     setRightPanel,
     rightPanelOpen,
     rightPanelTab,
+    activationError,
+    searchQuery,
+    setSearchQuery,
   } = useStore()
   const location = useLocation()
 
@@ -48,7 +52,7 @@ export function Layout() {
     setTheme(next)
   }
 
-  const themeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor
 
   return (
     <div className="flex h-screen bg-bg overflow-hidden">
@@ -185,6 +189,8 @@ export function Layout() {
           <div className="flex-1 max-w-2xl">
             <input
               type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Buscar fontes… (Ctrl+F)"
               className="w-full px-4 py-2 pl-10 bg-bg hover:bg-bg-elevated border border-border rounded-lg text-base transition-fast focus:border-accent focus:ring-2 focus:ring-accent-muted"
               aria-label="Buscar fontes"
@@ -200,7 +206,7 @@ export function Layout() {
               size="sm"
               aria-label={theme === 'dark' ? 'Tema claro' : theme === 'light' ? 'Tema do sistema' : 'Tema escuro'}
             >
-              <themeIcon size={18} />
+              <ThemeIcon size={18} />
             </Toggle>
 
             <Button
@@ -221,7 +227,10 @@ export function Layout() {
 
         {/* Conteúdo */}
         <div className="flex-1 flex overflow-hidden relative">
-          <Outlet />
+          {activationError && <p role="alert" className="p-3 text-danger">{activationError}</p>}
+          <div className="flex-1 min-w-0 overflow-hidden">
+            <Outlet />
+          </div>
 
           {/* Painel Lateral Direito */}
           <aside
@@ -248,7 +257,7 @@ export function Layout() {
                   {[
                     { id: 'glyphs', label: 'Glifos', icon: Box },
                     { id: 'opentype', label: 'OpenType', icon: Zap },
-                    { id: 'info', label: 'Info', icon: Font },
+                    { id: 'info', label: 'Info', icon: Type },
                     { id: 'studio', label: 'Studio', icon: Wrench },
                   ].map((tab) => {
                     const Icon = tab.icon
@@ -340,19 +349,17 @@ function OpenTypePanel() {
 }
 
 function InfoPanel() {
+  const { families, selectedFaceIds } = useStore()
+  const face = families.flatMap((family) => family.faces).find((item) => item.id === selectedFaceIds[0])
+  if (!face) return <p className="text-sm text-muted">Selecione uma fonte para ver detalhes</p>
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-muted">Selecione uma fonte para ver detalhes</p>
       <dl className="space-y-2">
         {[
-          ['Família', '—'],
-          ['Estilo', '—'],
-          ['Designer', '—'],
-          ['Foundry', '—'],
-          ['Versão', '—'],
-          ['Licença', '—'],
-          ['Formato', '—'],
-          ['Caminho', '—'],
+          ['Família', face.family], ['Estilo', face.subfamily], ['Designer', face.designer || '—'],
+          ['Foundry', face.foundry || '—'], ['Versão', face.version || '—'], ['Licença', face.license || '—'],
+          ['Formato', face.format], ['Caminho', face.filePath],
+          ['Origem', face.source || 'Local'], ['Licença', face.licenseHint || face.license || '—'],
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between">
             <dt className="text-muted">{label}</dt>

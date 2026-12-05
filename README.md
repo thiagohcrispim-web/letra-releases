@@ -3,6 +3,8 @@
 > **Gerenciador, editor e conversor de fontes para Windows** — feito por um designer para designers.
 > Um produto **CrispyPixel**.
 
+**Estado atual:** protótipo em validação. A lista abaixo apresenta objetivos do produto, não funcionalidades integralmente entregues. Consulte [a validação da Fase 1](VALIDACAO_FASE1.md) para resultados e pendências.
+
 **A frase do produto:** *"Suas fontes, na mão."*
 
 ---
@@ -67,16 +69,17 @@ cd sidecar
 cd ..
 
 # Desenvolvimento (Vite + Tauri)
-npm run dev
+npm run tauri dev
 ```
 
 ### Scripts úteis
 
 ```bash
-npm run dev           # Dev server (Vite) + Tauri
-npm run build         # Build produção (frontend + Tauri)
-npm run tauri dev     # Apenas Tauri dev
-npm run lint          # ESLint + TypeScript check
+npm run dev           # Somente servidor Vite
+npm run build         # Build do frontend
+npm run tauri dev     # App Tauri e servidor Vite
+npx tsc --noEmit      # Verificação TypeScript
+npm run lint          # ESLint (configuração atual precisa de migração para v9)
 npm run format        # Prettier
 
 # Rust

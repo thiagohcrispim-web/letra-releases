@@ -142,7 +142,7 @@ function StandardView({ families }: { families: ReturnType<typeof useStore.getSt
     <div className="max-w-4xl mx-auto space-y-8">
       {families.flatMap((family) =>
         family.faces
-          .filter((face) => face.id) // placeholder for active check
+          .filter((face) => face.active)
           .map((face) => (
             <div key={face.id} className="space-y-2">
               <div className="flex items-baseline gap-3">

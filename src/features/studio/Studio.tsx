@@ -3,6 +3,7 @@ import { useStore } from '@lib/store'
 import { Clipboard, Copy, Plus, Trash2, Download, Upload, RotateCcw, RotateCw, Grid, Layers } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Chip, Input } from '@components'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
 
 export function Studio() {
   const { currentProject, setCurrentProject, createGlyphProject, generateEditedFont, exportGlyphsSvg, importGlyphsSvg } = useStore()
@@ -14,13 +15,13 @@ export function Studio() {
       <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-bg-elevated/50">
         <h1 className="text-lg font-semibold">Letra Studio</h1>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => {}}>
+          <Button variant="outline" size="sm" onClick={async () => { if (!currentProject) return; const dir = await invokeSafe<string | null>(COMMANDS.open_folder_dialog); if (dir) await invokeSafe(COMMANDS.export_glyphs_svg, { projectId: currentProject.id, outputDir: dir }) }}>
             <Download size={16} /> Exportar SVG
           </Button>
-          <Button variant="outline" size="sm" onClick={() => {}}>
+          <Button variant="outline" size="sm" onClick={async () => { if (!currentProject) return; const dir = await invokeSafe<string | null>(COMMANDS.open_folder_dialog); if (dir) await invokeSafe(COMMANDS.import_glyphs_svg, { projectId: currentProject.id, inputDir: dir }) }}>
             <Upload size={16} /> Importar SVG
           </Button>
-          <Button variant="primary" size="sm" onClick={() => {}} disabled={!currentProject}>
+          <Button variant="primary" size="sm" onClick={() => generateEditedFont().catch(console.error)} disabled={!currentProject}>
             <RotateCw size={16} /> Gerar Fonte (.otf)
           </Button>
         </div>
