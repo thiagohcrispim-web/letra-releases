@@ -63,10 +63,7 @@ pub fn folder_tag(component: &str) -> Option<String> {
         if let Some(stripped) = name.strip_prefix(prefix) { name = stripped.to_string(); }
     }
     let mut chars = name.chars();
-    let name = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => return None,
-    };
+    let name = chars.next()?.to_uppercase().collect::<String>() + chars.as_str();
     (name.chars().count() >= 2).then_some(name)
 }
 
@@ -119,11 +116,14 @@ fn content_tags(bytes: &[u8], index: u32, classification: Option<&str>, variable
 }
 
 /// Calcula (face, tag) para toda a biblioteca, em paralelo e fora da thread async.
+/// (face, índice no arquivo, classificação, variável, pasta raiz).
+type FaceSource = (i64, i64, Option<String>, bool, String);
+
 pub async fn compute(db: &Database) -> Result<Vec<(i64, String, &'static str)>> {
     let sources = db.auto_tag_sources().await?;
     let pairs = tokio::task::spawn_blocking(move || {
         // Agrupa por arquivo: cada arquivo é lido uma vez.
-        let mut by_file: BTreeMap<String, Vec<(i64, i64, Option<String>, bool, String)>> = BTreeMap::new();
+        let mut by_file: BTreeMap<String, Vec<FaceSource>> = BTreeMap::new();
         for (id, index, class, variable, path, root) in sources {
             by_file.entry(path).or_default().push((id, index, class, variable, root));
         }

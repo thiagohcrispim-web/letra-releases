@@ -140,7 +140,7 @@ fn perf_tags_de_pasta_real() {
         for tag in crate::autotag::folder_tags(&pasta, &canon) { *contagem.entry(tag).or_default() += 1; }
     }
     let mut lista: Vec<_> = contagem.into_iter().collect();
-    lista.sort_by(|a, b| b.1.cmp(&a.1));
+    lista.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     println!("{arquivos} arquivos, {} tags de pasta", lista.len());
     for (tag, n) in lista { println!("  {n:>6}  {tag}"); }
 }
