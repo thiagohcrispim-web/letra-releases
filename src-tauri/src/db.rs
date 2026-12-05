@@ -6,7 +6,6 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use rusqlite::params;
-use uuid::Uuid;
 
 pub struct Database {
     conn: Arc<tokio::sync::Mutex<Connection>>,
@@ -132,6 +131,10 @@ pub struct FontFile {
     pub error: Option<String>,
 }
 
+fn file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FontFile> {
+    Ok(FontFile { id: r.get(0)?, folder_id: r.get(1)?, path: r.get(2)?, size: r.get(3)?, mtime: r.get(4)?, hash: r.get(5)?, format: r.get(6)?, status: r.get(7)?, error: r.get(8)? })
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFace {
@@ -157,6 +160,8 @@ pub struct FontFace {
     pub axes_json: String,
     pub features_json: String,
 }
+
+const FACE_COLS: &str = "f.id,f.file_id,f.face_index,f.family,f.subfamily,f.full_name,f.postscript_name,f.weight,f.width,f.italic,f.classification,f.is_variable,f.glyph_count,f.designer,f.foundry,f.version,f.license,f.embedding_flags,f.scripts,f.axes_json,f.features_json";
 
 fn face_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FontFace> {
     Ok(FontFace { id: row.get(0)?, file_id: row.get(1)?, face_index: row.get(2)?, family: row.get(3)?, subfamily: row.get(4)?, full_name: row.get(5)?, postscript_name: row.get(6)?, weight: row.get(7)?, width: row.get(8)?, italic: row.get(9)?, classification: row.get(10)?, is_variable: row.get(11)?, glyph_count: row.get(12)?, designer: row.get(13)?, foundry: row.get(14)?, version: row.get(15)?, license: row.get(16)?, embedding_flags: row.get(17)?, scripts: row.get(18)?, axes_json: row.get(19)?, features_json: row.get(20)? })
@@ -241,101 +246,6 @@ impl Database {
         }).await
     }
 
-    // Fontes
-    pub async fn upsert_font_file(&self, file: &FontFile) -> Result<i64> {
-        let folder_id = file.folder_id;
-        let path = file.path.clone();
-        let size = file.size;
-        let mtime = file.mtime;
-        let hash = file.hash.clone();
-        let format = file.format.clone();
-        let status = file.status.clone();
-        let error = file.error.clone();
-
-        self.with_connection(move |conn| {
-            conn.execute(
-                r#"
-                INSERT INTO files (folder_id, path, size, mtime, hash, format, status, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(path) DO UPDATE SET
-                    size = excluded.size,
-                    mtime = excluded.mtime,
-                    hash = excluded.hash,
-                    format = excluded.format,
-                    status = excluded.status,
-                    error = excluded.error
-                "#,
-                params![folder_id, path, size, mtime, hash, format, status, error],
-            )?;
-            Ok(conn.last_insert_rowid())
-        }).await
-    }
-
-    pub async fn get_font_file_by_hash(&self, hash: String) -> Result<Option<FontFile>> {
-        self.with_connection(move |conn| {
-            let mut stmt = conn.prepare("SELECT id, folder_id, path, size, mtime, hash, format, status, error FROM files WHERE hash = ?")?;
-            let result = stmt.query_row(params![hash], |row| Ok(FontFile {
-                id: row.get(0)?,
-                folder_id: row.get(1)?,
-                path: row.get(2)?,
-                size: row.get(3)?,
-                mtime: row.get(4)?,
-                hash: row.get(5)?,
-                format: row.get(6)?,
-                status: row.get(7)?,
-                error: row.get(8)?,
-            }));
-            match result {
-                Ok(file) => Ok(Some(file)),
-                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        }).await
-    }
-
-    // Faces
-    pub async fn insert_face(&self, face: &FontFace) -> Result<i64> {
-        let file_id = face.file_id;
-        let face_index = face.face_index;
-        let family = face.family.clone();
-        let subfamily = face.subfamily.clone();
-        let full_name = face.full_name.clone();
-        let postscript_name = face.postscript_name.clone();
-        let weight = face.weight;
-        let width = face.width;
-        let italic = face.italic;
-        let classification = face.classification.clone();
-        let is_variable = face.is_variable;
-        let glyph_count = face.glyph_count;
-        let designer = face.designer.clone();
-        let foundry = face.foundry.clone();
-        let version = face.version.clone();
-        let license = face.license.clone();
-        let embedding_flags = face.embedding_flags;
-        let scripts = face.scripts.clone();
-        let axes_json = face.axes_json.clone();
-        let features_json = face.features_json.clone();
-
-        self.with_connection(move |conn| {
-            conn.execute(
-                r#"
-                INSERT INTO faces (file_id, face_index, family, subfamily, full_name, postscript_name,
-                    weight, width, italic, classification, is_variable, glyph_count,
-                    designer, foundry, version, license, embedding_flags,
-                    scripts, axes_json, features_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                "#,
-                params![
-                    file_id, face_index, family, subfamily, full_name,
-                    postscript_name, weight, width, italic, classification,
-                    is_variable, glyph_count, designer, foundry, version,
-                    license, embedding_flags, scripts, axes_json, features_json
-                ],
-            )?;
-            Ok(conn.last_insert_rowid())
-        }).await
-    }
-
     pub async fn list_families(&self) -> Result<Vec<String>> {
         self.with_connection(move |conn| {
             let mut stmt = conn.prepare(
@@ -348,39 +258,29 @@ impl Database {
 
     pub async fn list_faces(&self) -> Result<Vec<FontFace>> {
         self.with_connection(move |conn| {
-            let mut stmt = conn.prepare(
-                r#"
-                SELECT id, file_id, face_index, family, subfamily, full_name, postscript_name,
-                    weight, width, italic, classification, is_variable, glyph_count,
-                    designer, foundry, version, license, embedding_flags,
-                    scripts, axes_json, features_json
-                FROM faces WHERE status = 'ok' ORDER BY family, weight, width, italic
-                "#
-            )?;
-            let rows = stmt.query_map([], |row| Ok(FontFace {
-                id: row.get(0)?,
-                file_id: row.get(1)?,
-                face_index: row.get(2)?,
-                family: row.get(3)?,
-                subfamily: row.get(4)?,
-                full_name: row.get(5)?,
-                postscript_name: row.get(6)?,
-                weight: row.get(7)?,
-                width: row.get(8)?,
-                italic: row.get(9)?,
-                classification: row.get(10)?,
-                is_variable: row.get(11)?,
-                glyph_count: row.get(12)?,
-                designer: row.get(13)?,
-                foundry: row.get(14)?,
-                version: row.get(15)?,
-                license: row.get(16)?,
-                embedding_flags: row.get(17)?,
-                scripts: row.get(18)?,
-                axes_json: row.get(19)?,
-                features_json: row.get(20)?,
-            }))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            let mut stmt = conn.prepare(&format!("SELECT {FACE_COLS} FROM faces f WHERE f.status = 'ok' ORDER BY f.family, f.weight, f.width, f.italic"))?;
+            let rows = stmt.query_map([], face_from_row)?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    pub async fn get_face(&self, id: i64) -> Result<Option<FontFace>> {
+        self.with_connection(move |conn| {
+            Ok(conn.query_row(&format!("SELECT {FACE_COLS} FROM faces f WHERE f.id = ?"), params![id], face_from_row).optional()?)
+        }).await
+    }
+
+    pub async fn face_path(&self, face_id: i64) -> Result<Option<String>> {
+        self.with_connection(move |conn| {
+            Ok(conn.query_row("SELECT fi.path FROM faces f JOIN files fi ON fi.id = f.file_id WHERE f.id = ?", params![face_id], |r| r.get(0)).optional()?)
+        }).await
+    }
+
+    pub async fn face_ids_in_folder(&self, folder_id: i64) -> Result<Vec<i64>> {
+        self.with_connection(move |conn| {
+            let mut stmt = conn.prepare("SELECT f.id FROM faces f JOIN files fi ON fi.id = f.file_id WHERE fi.folder_id = ?")?;
+            let rows = stmt.query_map(params![folder_id], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
         }).await
     }
 
@@ -388,46 +288,16 @@ impl Database {
         let fts_query = query.split_whitespace().map(|term| format!("\"{}\"*", term.replace('"', "\"\""))).collect::<Vec<_>>().join(" AND ");
         if fts_query.is_empty() { return Ok(Vec::new()); }
         self.with_connection(move |conn| {
-            let mut stmt = conn.prepare(
-                r#"
-                SELECT id, file_id, face_index, family, subfamily, full_name, postscript_name,
-                    weight, width, italic, classification, is_variable, glyph_count,
-                    designer, foundry, version, license, embedding_flags,
-                    scripts, axes_json, features_json
-                FROM faces
-                WHERE status = 'ok' AND id IN (SELECT rowid FROM faces_fts WHERE faces_fts MATCH ?) AND file_id IN (SELECT id FROM files WHERE status IN ('ok','duplicate'))
-                ORDER BY family, weight, width, italic
-                LIMIT 100
-                "#
-            )?;
-            let rows = stmt.query_map(params![fts_query], |row| Ok(FontFace {
-                id: row.get(0)?,
-                file_id: row.get(1)?,
-                face_index: row.get(2)?,
-                family: row.get(3)?,
-                subfamily: row.get(4)?,
-                full_name: row.get(5)?,
-                postscript_name: row.get(6)?,
-                weight: row.get(7)?,
-                width: row.get(8)?,
-                italic: row.get(9)?,
-                classification: row.get(10)?,
-                is_variable: row.get(11)?,
-                glyph_count: row.get(12)?,
-                designer: row.get(13)?,
-                foundry: row.get(14)?,
-                version: row.get(15)?,
-                license: row.get(16)?,
-                embedding_flags: row.get(17)?,
-                scripts: row.get(18)?,
-                axes_json: row.get(19)?,
-                features_json: row.get(20)?,
-            }))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {FACE_COLS} FROM faces f JOIN files fi ON fi.id = f.file_id
+                 WHERE f.status = 'ok' AND fi.status IN ('ok','duplicate')
+                   AND f.id IN (SELECT rowid FROM faces_fts WHERE faces_fts MATCH ?)
+                 ORDER BY f.family, f.weight, f.width, f.italic LIMIT 100"))?;
+            let rows = stmt.query_map(params![fts_query], face_from_row)?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
         }).await
     }
 
-    // Coleções
     pub async fn create_collection(&self, name: &str, color: &str, icon: Option<&str>) -> Result<i64> {
         let name = name.to_string();
         let color = color.to_string();
@@ -443,21 +313,6 @@ impl Database {
                 params![name, color, icon, sort_order],
             )?;
             Ok(conn.last_insert_rowid())
-        }).await
-    }
-
-    pub async fn list_collections(&self) -> Result<Vec<Collection>> {
-        self.with_connection(move |conn| {
-            let mut stmt = conn.prepare("SELECT id, name, color, icon, sort_order, created_at FROM collections ORDER BY sort_order")?;
-            let rows = stmt.query_map([], |row| Ok(Collection {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                color: row.get(2)?,
-                icon: row.get(3)?,
-                sort_order: row.get(4)?,
-                created_at: row.get(5)?,
-            }))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         }).await
     }
 
@@ -557,27 +412,12 @@ impl Database {
         }).await
     }
 
-    pub async fn list_favorites(&self) -> Result<Vec<i64>> {
-        self.with_connection(move |conn| {
-            let mut stmt = conn.prepare("SELECT face_id FROM favorites")?;
-            let rows = stmt.query_map([], |row| row.get(0))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        }).await
-    }
-
     // Tags
     pub async fn add_tag(&self, name: &str) -> Result<i64> {
         let name = name.to_string();
         self.with_connection(move |conn| {
             conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", params![name])?;
-            Ok(conn.last_insert_rowid())
-        }).await
-    }
-
-    pub async fn tag_face(&self, face_id: i64, tag_id: i64) -> Result<()> {
-        self.with_connection(move |conn| {
-            conn.execute("INSERT OR IGNORE INTO face_tags (face_id, tag_id) VALUES (?, ?)", params![face_id, tag_id])?;
-            Ok(())
+            Ok(conn.query_row("SELECT id FROM tags WHERE name = ?", params![name], |r| r.get(0))?)
         }).await
     }
 
@@ -585,26 +425,16 @@ impl Database {
     pub async fn find_duplicates(&self) -> Result<Vec<Vec<FontFile>>> {
         self.with_connection(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT hash FROM files WHERE status = 'ok' GROUP BY hash HAVING COUNT(*) > 1"
+                "SELECT hash FROM files WHERE status IN ('ok','duplicate') GROUP BY hash HAVING COUNT(*) > 1"
             )?;
             let hashes: Vec<String> = stmt.query_map([], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?;
 
             let mut groups = Vec::new();
             for hash in hashes {
                 let mut stmt = conn.prepare(
-                    "SELECT id, folder_id, path, size, mtime, hash, format, status, error FROM files WHERE hash = ?"
+                    "SELECT id, folder_id, path, size, mtime, hash, format, status, error FROM files WHERE hash = ? AND status IN ('ok','duplicate')"
                 )?;
-                let files = stmt.query_map(params![hash], |row| Ok(FontFile {
-                    id: row.get(0)?,
-                    folder_id: row.get(1)?,
-                    path: row.get(2)?,
-                    size: row.get(3)?,
-                    mtime: row.get(4)?,
-                    hash: row.get(5)?,
-                    format: row.get(6)?,
-                    status: row.get(7)?,
-                    error: row.get(8)?,
-                }))?.collect::<Result<Vec<_>, _>>()?;
+                let files = stmt.query_map(params![hash], file_from_row)?.collect::<Result<Vec<_>, _>>()?;
                 groups.push(files);
             }
             Ok(groups)
@@ -615,14 +445,14 @@ impl Database {
         self.with_connection(move |conn| {
             let mut groups = conn.prepare("SELECT postscript_name FROM faces JOIN files ON files.id = faces.file_id WHERE files.status IN ('ok','duplicate') GROUP BY postscript_name HAVING COUNT(DISTINCT files.hash) > 1")?;
             let names = groups.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            let mut faces = conn.prepare("SELECT f.id,f.file_id,f.face_index,f.family,f.subfamily,f.full_name,f.postscript_name,f.weight,f.width,f.italic,f.classification,f.is_variable,f.glyph_count,f.designer,f.foundry,f.version,f.license,f.embedding_flags,f.scripts,f.axes_json,f.features_json FROM faces f WHERE f.postscript_name = ?")?;
+            let mut faces = conn.prepare(&format!("SELECT {FACE_COLS} FROM faces f WHERE f.postscript_name = ?"))?;
             names.into_iter().map(|name| faces.query_map(params![name], face_from_row)?.collect::<Result<Vec<_>, _>>().map_err(Into::into)).collect()
         }).await
     }
 
     pub async fn faces_with_file_status(&self, status: String) -> Result<Vec<FontFace>> {
         self.with_connection(move |conn| {
-            let mut stmt = conn.prepare("SELECT f.id,f.file_id,f.face_index,f.family,f.subfamily,f.full_name,f.postscript_name,f.weight,f.width,f.italic,f.classification,f.is_variable,f.glyph_count,f.designer,f.foundry,f.version,f.license,f.embedding_flags,f.scripts,f.axes_json,f.features_json FROM faces f JOIN files fi ON fi.id=f.file_id WHERE fi.status = ?")?;
+            let mut stmt = conn.prepare(&format!("SELECT {FACE_COLS} FROM faces f JOIN files fi ON fi.id=f.file_id WHERE fi.status = ?"))?;
             let rows = stmt.query_map(params![status], face_from_row)?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         }).await
@@ -637,7 +467,7 @@ impl Database {
         self.with_transaction(move |tx| { tx.execute("UPDATE files SET status='ok',error=NULL,mtime=-1 WHERE id=? AND status='ignored'", params![file_id])?; tx.execute("UPDATE faces SET status='ok' WHERE file_id=?", params![file_id])?; Ok(()) }).await
     }
     pub async fn list_ignored_files(&self) -> Result<Vec<FontFile>> {
-        self.with_connection(move |conn| { let mut stmt=conn.prepare("SELECT id,folder_id,path,size,mtime,hash,format,status,error FROM files WHERE status='ignored'")?; let rows=stmt.query_map([], |r| Ok(FontFile { id:r.get(0)?,folder_id:r.get(1)?,path:r.get(2)?,size:r.get(3)?,mtime:r.get(4)?,hash:r.get(5)?,format:r.get(6)?,status:r.get(7)?,error:r.get(8)? }))?.collect::<Result<Vec<_>,_>>()?; Ok(rows) }).await
+        self.with_connection(move |conn| { let mut stmt=conn.prepare("SELECT id,folder_id,path,size,mtime,hash,format,status,error FROM files WHERE status='ignored'")?; let rows=stmt.query_map([], file_from_row)?.collect::<Result<Vec<_>,_>>()?; Ok(rows) }).await
     }
     pub async fn request_reindex_face(&self, face_id: i64) -> Result<()> {
         self.with_connection(move |conn| { conn.execute("UPDATE files SET mtime=-1,status='ok',error=NULL WHERE id=(SELECT file_id FROM faces WHERE id=?)", params![face_id])?; Ok(()) }).await

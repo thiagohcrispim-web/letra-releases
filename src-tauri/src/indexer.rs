@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rusqlite::params;
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool,Ordering}}, time::UNIX_EPOCH};
 use tauri::Emitter;
-use crate::{activation::ActivationManager, db::{Database, FontFace}};
+use crate::db::{Database, FontFace};
 use read_fonts::{TableProvider, types::NameId};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
@@ -29,13 +29,13 @@ pub struct Indexer {
     rescan: AtomicBool,
 }
 
-struct ParsedFile {
-    folder_id: i64, path: String, size: i64, mtime: i64, hash: String,
-    format: String, faces: Vec<FontFace>, error: Option<String>,
+pub(crate) struct ParsedFile {
+    folder_id: i64, pub(crate) path: String, size: i64, mtime: i64, hash: String,
+    format: String, faces: Vec<FontFace>, pub(crate) error: Option<String>,
 }
 
 impl Indexer {
-    pub fn new(db: Arc<Database>, _activation: Arc<ActivationManager>) -> Self {
+    pub fn new(db: Arc<Database>) -> Self {
         Self { db, status: Default::default(), watchers: Default::default(), app: Default::default(), cancel: AtomicBool::new(false), rescan: AtomicBool::new(false) }
     }
     pub fn attach_app(&self, app: tauri::AppHandle) { *self.app.lock().unwrap() = Some(app); }
@@ -44,7 +44,8 @@ impl Indexer {
         let status = self.get_status().await;
         if let Some(app) = self.app.lock().unwrap().as_ref() { let _ = app.emit("indexing-progress", status); }
     }
-    pub async fn start_indexing(self: &Arc<Self>, _folders: Vec<PathBuf>) -> Result<()> {
+    /// Indexa todas as pastas cadastradas. Se já estiver rodando, agenda uma nova passada.
+    pub async fn start_indexing(self: &Arc<Self>) -> Result<()> {
         let mut status = self.status.write().await;
         if status.running { self.rescan.store(true, Ordering::SeqCst); return Ok(()); }
         *status = IndexingStatus { running: true, ..Default::default() };
@@ -116,7 +117,7 @@ impl Indexer {
             for (folder_id,path) in batch {
                 let key = path.to_string_lossy().into_owned(); seen.insert(key.clone());
                 let stamp = file_stamp(path);
-                let unchanged = stamp.as_ref().ok().zip(snapshot.get(&key)).map(|((size,mtime),(old_size,old_mtime,status))| size==old_size && mtime==old_mtime && matches!(status.as_str(),"ok"|"duplicate"|"ignored")).unwrap_or(false);
+                let unchanged = stamp.as_ref().ok().zip(snapshot.get(&key)).map(|((size,mtime),(old_size,old_mtime,status))| size==old_size && mtime==old_mtime && matches!(status.as_str(),"ok"|"duplicate"|"ignored"|"corrupt")).unwrap_or(false);
                 if unchanged { skipped+=1; } else { changed.push((*folder_id,path.clone())); }
             }
             let parsed=tokio::task::spawn_blocking(move || changed.par_iter().map(|(folder,path)| {
@@ -125,7 +126,7 @@ impl Indexer {
             }).collect::<Vec<_>>()).await?;
             let count=parsed.len();
             let errors:Vec<_>=parsed.iter().filter_map(|p|p.error.as_ref().map(|e|format!("{}: {}",p.path,e))).collect();
-            self.persist(parsed).await?;
+            persist_files(&self.db, parsed).await?;
             {
                 let mut status=self.status.write().await;
                 status.processed_files+=batch.len(); status.parsed_files+=count; status.skipped_files+=skipped;
@@ -152,22 +153,6 @@ impl Indexer {
         Ok(())
     }
 
-    async fn persist(&self, parsed:Vec<ParsedFile>) -> Result<()> {
-        self.db.with_transaction(move |tx| {
-            for file in parsed {
-                let status=if file.error.is_some(){"corrupt"}else{"ok"};
-                tx.execute("INSERT INTO files(folder_id,path,size,mtime,hash,format,status,error) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,hash=excluded.hash,format=excluded.format,status=excluded.status,error=excluded.error,indexed_at=datetime('now')",params![file.folder_id,file.path,file.size,file.mtime,file.hash,file.format,status,file.error])?;
-                let id:i64=tx.query_row("SELECT id FROM files WHERE path=?",[&file.path],|r|r.get(0))?;
-                if file.error.is_some() { tx.execute("UPDATE faces SET status='corrupt' WHERE file_id=?",[id])?; continue; }
-                tx.execute("UPDATE faces SET status='missing' WHERE file_id=?",[id])?;
-                for face in file.faces {
-                    tx.execute("INSERT INTO faces(file_id,face_index,family,subfamily,full_name,postscript_name,weight,width,italic,classification,is_variable,glyph_count,designer,foundry,version,license,embedding_flags,scripts,axes_json,features_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ok') ON CONFLICT(file_id,face_index) DO UPDATE SET family=excluded.family,subfamily=excluded.subfamily,full_name=excluded.full_name,postscript_name=excluded.postscript_name,weight=excluded.weight,width=excluded.width,italic=excluded.italic,classification=excluded.classification,is_variable=excluded.is_variable,glyph_count=excluded.glyph_count,designer=excluded.designer,foundry=excluded.foundry,version=excluded.version,license=excluded.license,embedding_flags=excluded.embedding_flags,status='ok'",params![id,face.face_index,face.family,face.subfamily,face.full_name,face.postscript_name,face.weight,face.width,face.italic,face.classification,face.is_variable,face.glyph_count,face.designer,face.foundry,face.version,face.license,face.embedding_flags,face.scripts,face.axes_json,face.features_json])?;
-                }
-            }
-            Ok(())
-        }).await
-    }
-
     pub async fn start_watching(self:&Arc<Self>, folders:Vec<PathBuf>) -> Result<()> {
         self.stop_watching().await;
         if folders.is_empty(){return Ok(());}
@@ -179,7 +164,9 @@ impl Indexer {
                 }
             }
         },Config::default())?;
-        for folder in folders { watcher.watch(&folder,RecursiveMode::Recursive)?; }
+        for folder in folders {
+            if let Err(err)=watcher.watch(&folder,RecursiveMode::Recursive) { tracing::warn!("Não foi possível monitorar {}: {}",folder.display(),err); }
+        }
         self.watchers.lock().unwrap().push(watcher);
         let weak=Arc::downgrade(self);
         tokio::spawn(async move {
@@ -187,12 +174,29 @@ impl Indexer {
                 tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 while rx.try_recv().is_ok(){}
                 let Some(this)=weak.upgrade() else {break;};
-                let _=this.start_indexing(Vec::new()).await;
+                let _=this.start_indexing().await;
             }
         });
         Ok(())
     }
     pub async fn stop_watching(&self){self.watchers.lock().unwrap().clear();}
+}
+
+/// Grava arquivos e faces numa única transação.
+pub(crate) async fn persist_files(db:&Database, parsed:Vec<ParsedFile>) -> Result<()> {
+        db.with_transaction(move |tx| {
+            for file in parsed {
+                let status=if file.error.is_some(){"corrupt"}else{"ok"};
+                tx.execute("INSERT INTO files(folder_id,path,size,mtime,hash,format,status,error) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,hash=excluded.hash,format=excluded.format,status=excluded.status,error=excluded.error,indexed_at=datetime('now')",params![file.folder_id,file.path,file.size,file.mtime,file.hash,file.format,status,file.error])?;
+                let id:i64=tx.query_row("SELECT id FROM files WHERE path=?",[&file.path],|r|r.get(0))?;
+                if file.error.is_some() { tx.execute("UPDATE faces SET status='corrupt' WHERE file_id=?",[id])?; continue; }
+                tx.execute("UPDATE faces SET status='missing' WHERE file_id=?",[id])?;
+                for face in file.faces {
+                    tx.execute("INSERT INTO faces(file_id,face_index,family,subfamily,full_name,postscript_name,weight,width,italic,classification,is_variable,glyph_count,designer,foundry,version,license,embedding_flags,scripts,axes_json,features_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ok') ON CONFLICT(file_id,face_index) DO UPDATE SET family=excluded.family,subfamily=excluded.subfamily,full_name=excluded.full_name,postscript_name=excluded.postscript_name,weight=excluded.weight,width=excluded.width,italic=excluded.italic,classification=excluded.classification,is_variable=excluded.is_variable,glyph_count=excluded.glyph_count,designer=excluded.designer,foundry=excluded.foundry,version=excluded.version,license=excluded.license,embedding_flags=excluded.embedding_flags,scripts=excluded.scripts,axes_json=excluded.axes_json,features_json=excluded.features_json,status='ok'",params![id,face.face_index,face.family,face.subfamily,face.full_name,face.postscript_name,face.weight,face.width,face.italic,face.classification,face.is_variable,face.glyph_count,face.designer,face.foundry,face.version,face.license,face.embedding_flags,face.scripts,face.axes_json,face.features_json])?;
+                }
+            }
+            Ok(())
+        }).await
 }
 
 fn is_font(path:&Path)->bool {path.extension().and_then(|s|s.to_str()).map(|s|matches!(s.to_ascii_lowercase().as_str(),"ttf"|"otf"|"ttc"|"woff"|"woff2")).unwrap_or(false)}
@@ -204,7 +208,7 @@ fn failed_file(folder_id:i64,path:&Path,error:String)->ParsedFile {
     let(size,mtime)=file_stamp(path).unwrap_or((0,0));
     ParsedFile{folder_id,path:path.to_string_lossy().into_owned(),size,mtime,hash:String::new(),format:path.extension().unwrap_or_default().to_string_lossy().to_uppercase(),faces:vec![],error:Some(error)}
 }
-fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
+pub(crate) fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
     let work=||->Result<ParsedFile>{
         let(size,mtime)=file_stamp(path)?;
         anyhow::ensure!(size<=128*1024*1024,"Arquivo excede o limite de leitura de 128 MB");

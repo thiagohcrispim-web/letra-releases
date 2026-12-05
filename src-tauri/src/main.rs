@@ -37,10 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = Arc::new(tauri::async_runtime::block_on(db::Database::new(&db_path))?);
     let activation = Arc::new(activation::ActivationManager::new());
-    if let Err(err) = tauri::async_runtime::block_on(activation.restore_pinned(&db)) {
-        tracing::error!("Erro ao restaurar fontes fixadas: {}", err);
-    }
-    let indexer = Arc::new(indexer::Indexer::new(Arc::clone(&db), Arc::clone(&activation)));
+    let indexer = Arc::new(indexer::Indexer::new(Arc::clone(&db)));
 
     let shutdown_started = std::sync::atomic::AtomicBool::new(false);
     let shutdown_complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -151,12 +148,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state=app.state::<AppState>();
             state.indexer.attach_app(app.handle().clone());
             let indexer=Arc::clone(&state.indexer);
+            let activation=Arc::clone(&state.activation);
             let db=Arc::clone(&state.db);
+            let handle=app.handle().clone();
+            // Fora da thread principal: a janela abre sem esperar a restauração nem a varredura.
             tauri::async_runtime::spawn(async move {
+                if let Err(err)=activation.restore_pinned(&db).await {
+                    tracing::error!("Erro ao restaurar fontes fixadas: {}",err);
+                }
+                use tauri::Emitter;
+                let _=handle.emit("activation-changed",());
                 if let Ok(folders)=db.list_folders().await {
-                    if let Err(err)=indexer.start_watching(folders.into_iter().filter(|f|f.watch).map(|f|std::path::PathBuf::from(f.path)).collect()).await {
+                    if let Err(err)=indexer.start_watching(folders.iter().filter(|f|f.watch).map(|f|std::path::PathBuf::from(&f.path)).collect()).await {
                         tracing::warn!("Monitoramento indisponível: {}",err);
                     }
+                    // Pega mudanças feitas com o app fechado (incremental: só relê o que mudou).
+                    if !folders.is_empty() { let _=indexer.start_indexing().await; }
                 }
             });
             Ok(())

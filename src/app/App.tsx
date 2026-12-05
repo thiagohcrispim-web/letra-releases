@@ -50,15 +50,19 @@ function AppRoutes() {
   }, [theme])
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined
+    const unlisteners: Array<() => void> = []
     loadLibrary().catch((error) => useStore.setState({ activationError: String(error) }))
+    // Recarrega quando a indexação termina e quando o núcleo restaura as fontes fixadas.
     createEventListener<{ running: boolean }>('indexing-progress', (event) => {
       if (!event.payload.running) loadLibrary().catch(console.error)
-    }).then((fn) => { unlisten = fn }).catch(console.error)
+    }).then((fn) => unlisteners.push(fn)).catch(console.error)
+    createEventListener('activation-changed', () => {
+      loadLibrary().catch(console.error)
+    }).then((fn) => unlisteners.push(fn)).catch(console.error)
     invokeSafe<string>(COMMANDS.get_version).then((v) => {
       console.log(`Letra v${v} loaded`)
     }).catch(console.error)
-    return () => unlisten?.()
+    return () => unlisteners.forEach((fn) => fn())
   }, [])
 
   return (

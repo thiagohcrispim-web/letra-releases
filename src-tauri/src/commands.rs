@@ -1,22 +1,17 @@
 //! Comandos Tauri expostos para o frontend
 
 use std::path::PathBuf;
-use tauri::{command, AppHandle, Manager, State, Runtime, Emitter};
+use tauri::{command, AppHandle, State, Emitter};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_opener::OpenerExt;
-use tracing::{info, error};
 
-use crate::db::Database;
-use crate::indexer::Indexer;
-use crate::activation::ActivationManager;
 use crate::AppState;
 
 fn google_fonts_key() -> Result<String, String> {
     if let Ok(key) = std::env::var("GOOGLE_FONTS_API_KEY") { return Ok(key); }
     #[cfg(debug_assertions)]
     {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../segredos/GOOGLE DEV API KEY.txt");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Chaves/GOOGLE DEV API KEY.txt");
         if let Ok(key) = std::fs::read_to_string(path) {
             let key = key.trim().to_string();
             if !key.is_empty() { return Ok(key); }
@@ -60,15 +55,18 @@ pub async fn add_folder(state: State<'_, AppState>, path: String, watch: bool) -
     let id = if let Some(folder) = existing.iter().find(|f|f.path == path) { folder.id }
         else { state.db.add_folder(&path, watch).await.map_err(|e|e.to_string())? };
     refresh_watchers(&state).await?;
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e|e.to_string())?;
+    state.indexer.start_indexing().await.map_err(|e|e.to_string())?;
     Ok(id)
 }
 
 #[command]
 pub async fn remove_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    // Desativar antes: a exclusão em cascata apagaria os registros, mas as fontes
+    // continuariam carregadas no Windows.
+    let face_ids = state.db.face_ids_in_folder(id).await.map_err(|e| e.to_string())?;
+    state.activation.forget_faces(&state.db, face_ids).await.map_err(|e| e.to_string())?;
     state.db.remove_folder(id).await.map_err(|e| e.to_string())?;
     refresh_watchers(&state).await
-
 }
 
 #[command]
@@ -78,9 +76,7 @@ pub async fn list_folders(state: State<'_, AppState>) -> Result<Vec<crate::db::F
 
 #[command]
 pub async fn start_indexing(state: State<'_, AppState>) -> Result<(), String> {
-    let folders = state.db.list_folders().await.map_err(|e| e.to_string())?;
-    let paths: Vec<PathBuf> = folders.into_iter().map(|f| PathBuf::from(f.path)).collect();
-    state.indexer.start_indexing(paths).await.map_err(|e| e.to_string())
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -107,7 +103,7 @@ pub async fn list_faces(state: State<'_, AppState>) -> Result<Vec<crate::db::Fon
 
 #[command]
 pub async fn get_face(state: State<'_, AppState>, id: i64) -> Result<Option<crate::db::FontFace>, String> {
-    Ok(None)
+    state.db.get_face(id).await.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -115,45 +111,51 @@ pub async fn search_faces(state: State<'_, AppState>, query: String) -> Result<V
     state.db.search_faces_fts(query).await.map_err(|e| e.to_string())
 }
 
-// Activation
-#[command]
-pub async fn activate_face(state: State<'_, AppState>, face_id: i64, path: Option<String>) -> Result<(), String> {
-    let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
-    state.activation.activate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())
+// Activation — o caminho do arquivo sempre vem do banco, nunca da interface.
+async fn face_paths(state: &AppState, face_ids: Vec<i64>) -> Result<Vec<(i64, String)>, String> {
+    let mut faces = Vec::with_capacity(face_ids.len());
+    for id in face_ids {
+        let path = state.db.face_path(id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+        faces.push((id, path));
+    }
+    Ok(faces)
 }
 
 #[command]
-pub async fn deactivate_face(state: State<'_, AppState>, face_id: i64, path: Option<String>) -> Result<(), String> {
-    let path = path.unwrap_or_default();
-    state.activation.deactivate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())
+pub async fn activate_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+    activate_faces(&state, vec![face_id]).await
 }
 
 #[command]
-pub async fn activate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
-    state.activation.activate_family(&state.db, faces).await.map_err(|e| e.to_string())
+pub async fn deactivate_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
+    state.activation.deactivate_many(&state.db, vec![face_id]).await.map_err(|e| e.to_string())
 }
 
 #[command]
-pub async fn deactivate_family(state: State<'_, AppState>, faces: Vec<(i64, String)>) -> Result<(), String> {
-    state.activation.deactivate_family(&state.db, faces).await.map_err(|e| e.to_string())
+pub async fn activate_family(state: State<'_, AppState>, face_ids: Vec<i64>) -> Result<(), String> {
+    activate_faces(&state, face_ids).await
+}
+
+#[command]
+pub async fn deactivate_family(state: State<'_, AppState>, face_ids: Vec<i64>) -> Result<(), String> {
+    state.activation.deactivate_many(&state.db, face_ids).await.map_err(|e| e.to_string())
 }
 
 #[command]
 pub async fn activate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
-    for face_id in state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())? {
-        let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
-        state.activation.activate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let ids = state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())?;
+    activate_faces(&state, ids).await
 }
 
 #[command]
 pub async fn deactivate_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
-    for face_id in state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())? {
-        let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.unwrap_or_default();
-        state.activation.deactivate_face(&state.db, face_id, &path).await.map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let ids = state.db.collection_face_ids(collection_id).await.map_err(|e| e.to_string())?;
+    state.activation.deactivate_many(&state.db, ids).await.map_err(|e| e.to_string())
+}
+
+async fn activate_faces(state: &AppState, face_ids: Vec<i64>) -> Result<(), String> {
+    let faces = face_paths(state, face_ids).await?;
+    state.activation.activate_many(&state.db, faces).await.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -262,19 +264,19 @@ pub async fn ignore_duplicate_file(state: State<'_, AppState>, file_id: i64) -> 
 #[command]
 pub async fn reindex_face(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
     state.db.request_reindex_face(face_id).await.map_err(|e| e.to_string())?;
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())
 }
 
 #[command]
 pub async fn show_face_in_folder(state: State<'_, AppState>, face_id: i64) -> Result<(), String> {
-    let path = state.activation.get_face_path(&state.db, face_id).await.map_err(|e| e.to_string())?.ok_or("Caminho indisponível")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Caminho indisponível")?;
     show_in_folder(path).await
 }
 
 #[command]
 pub async fn restore_ignored_file(state: State<'_, AppState>, file_id: i64) -> Result<(), String> {
     state.db.restore_ignored_file(file_id).await.map_err(|e| e.to_string())?;
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())
 }
 #[command]
 pub async fn list_ignored_files(state: State<'_, AppState>) -> Result<Vec<crate::db::FontFile>, String> { state.db.list_ignored_files().await.map_err(|e| e.to_string()) }
@@ -433,7 +435,7 @@ pub async fn download_and_activate_google_font(app: AppHandle, state: State<'_, 
     state.db.audit_online_import("Google Fonts".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
     let folder = data.to_string_lossy().into_owned();
     if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -455,7 +457,7 @@ pub async fn download_and_activate_fontsource(app: AppHandle, state: State<'_, A
     state.db.set_font_origin(path_text.clone(), "Fontsource".into(), license.clone()).await.map_err(|e| e.to_string())?;
     state.db.audit_online_import("Fontsource".into(), selected, path_text, "imported".into(), license, official_url).await.map_err(|e| e.to_string())?;
     let folder = data.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())
 }
 
 // DaFont
@@ -467,7 +469,7 @@ pub async fn intercept_dafont_download(state: State<'_, AppState>, zip_path: Str
     for path in &imported.imported { state.db.set_font_origin(path.clone(), "DaFont".into(), license.clone()).await.map_err(|e| e.to_string())?; }
     state.db.audit_import("DaFont".into(), Some(zip_path), imported.imported.len() as i64, imported.ignored.len() as i64).await.map_err(|e| e.to_string())?;
     let folder = output.to_string_lossy().into_owned(); if !state.db.list_folders().await.map_err(|e| e.to_string())?.iter().any(|f| f.path == folder) { state.db.add_folder(&folder, true).await.map_err(|e| e.to_string())?; }
-    state.indexer.start_indexing(Vec::new()).await.map_err(|e| e.to_string())?;
+    state.indexer.start_indexing().await.map_err(|e| e.to_string())?;
     Ok(imported)
 }
 
@@ -490,7 +492,7 @@ pub async fn open_file_dialog(app: AppHandle, filters: Vec<(String, Vec<String>)
 
 #[command]
 pub async fn save_file_dialog(app: AppHandle, default_name: String, filters: Vec<(String, Vec<String>)>) -> Result<Option<String>, String> {
-    let mut dialog = app.dialog().file();
+    let mut dialog = app.dialog().file().set_file_name(default_name);
     for (name, exts) in filters {
         dialog = dialog.add_filter(name, &exts.iter().map(|s| s.as_str()).collect::<Vec<&str>>());
     }

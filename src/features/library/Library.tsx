@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRef, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Filter, ChevronDown, ChevronRight, Eye, Grid, List, Maximize2 } from 'lucide-react'
+import { Search, ChevronRight, Eye, Grid, List, Maximize2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Chip, Toggle, Select } from '@components'
 import { useStore } from '@lib/store'
@@ -27,14 +27,6 @@ export function Library() {
     clearFilters,
     viewMode,
     setViewMode,
-    selectedFaceIds,
-    toggleFaceSelection,
-    activeFaceIds,
-    toggleFaceActivation,
-    pinnedFaceIds,
-    favoriteFaceIds,
-    toggleFavorite,
-    activating,
   } = useStore()
   const [adding, setAdding] = useState(false)
 
@@ -203,7 +195,6 @@ interface FamilyRowProps {
 function FamilyRow({ family, viewMode, onPreview, style }: FamilyRowProps) {
   const {
     activeFaceIds,
-    toggleFaceActivation,
     pinnedFaceIds,
     favoriteFaceIds,
     toggleFavorite,
@@ -216,10 +207,14 @@ function FamilyRow({ family, viewMode, onPreview, style }: FamilyRowProps) {
   } = useStore()
   const toggleFamilyActivation = async () => {
     const isFullyActive = family.faces.every((face) => activeFaceIds.has(face.id))
-    await invokeSafe(isFullyActive ? COMMANDS.deactivate_family : COMMANDS.activate_family, {
-      faces: family.faces.map((face) => [face.id, face.filePath]),
-    })
-    useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
+    try {
+      await invokeSafe(isFullyActive ? COMMANDS.deactivate_family : COMMANDS.activate_family, {
+        faceIds: family.faces.map((face) => face.id),
+      })
+    } finally {
+      // Mesmo com falha parcial, mostrar o estado confirmado pelo núcleo.
+      useStore.getState().setActiveFaces(await invokeSafe<number[]>(COMMANDS.get_active_faces))
+    }
   }
 
   const isActive = family.activeCount > 0 && family.activeCount === family.faceCount

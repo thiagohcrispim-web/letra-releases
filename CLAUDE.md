@@ -107,5 +107,5 @@ Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 5. Fixe (pin), feche o app, reabra — deve voltar ativa
 
 ## Segredos
-Chave do atualizador (*.key, *.senha) e chaves de API ficam fora do git (.gitignore).
+Chave do atualizador (*.key, *.senha) e chave da API do Google ficam na pasta Chaves/, fora do git.
 Nunca commitar.

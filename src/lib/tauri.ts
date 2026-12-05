@@ -14,9 +14,8 @@ export async function invokeSafe<T>(command: string, args?: Record<string, unkno
   try {
     return await invoke<T>(command, args)
   } catch (error) {
-    if (isTauriError(error)) {
-      console.error(`[Tauri] ${command} failed:`, error.message)
-    }
+    // Comandos Rust rejeitam com string, não com Error: registrar sempre.
+    console.error(`[Tauri] ${command} falhou:`, error)
     throw error
   }
 }

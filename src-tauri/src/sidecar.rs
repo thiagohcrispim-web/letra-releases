@@ -298,9 +298,11 @@ pub fn normalize_for_indexing(source: &std::path::Path) -> Result<Vec<u8>> {
     let temporary = tempfile::tempdir()?;
     let target = temporary.path().join("normalized.sfnt");
     let input = serde_json::json!({"input": source, "output": target}).to_string();
+    // Saída em arquivo: um pipe que ninguém lê durante a espera pode encher e travar o processo.
+    let log_path = temporary.path().join("stderr.txt");
     let mut child = std::process::Command::new(&manager.sidecar_path)
         .creation_flags(0x08000000).args(["normalize", "--input", &input])
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("Falha ao descomprimir fonte web")?;
+        .stdout(Stdio::null()).stderr(std::fs::File::create(&log_path)?).spawn().context("Falha ao descomprimir fonte web")?;
     let started = std::time::Instant::now();
     while child.try_wait()?.is_none() {
         if started.elapsed() > std::time::Duration::from_secs(30) {
@@ -309,8 +311,8 @@ pub fn normalize_for_indexing(source: &std::path::Path) -> Result<Vec<u8>> {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let output = child.wait_with_output()?;
-    anyhow::ensure!(output.status.success(), "Falha ao descomprimir fonte web: {}", String::from_utf8_lossy(&output.stderr));
+    let status = child.wait()?;
+    anyhow::ensure!(status.success(), "Falha ao descomprimir fonte web: {}", std::fs::read_to_string(&log_path).unwrap_or_default().trim());
     anyhow::ensure!(std::fs::metadata(&target)?.len() <= 128*1024*1024, "Fonte descomprimida excede 128 MB");
     Ok(std::fs::read(target)?)
 }

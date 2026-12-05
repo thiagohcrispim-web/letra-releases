@@ -3,8 +3,9 @@
 use anyhow::{Context, Result};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tracing::{error, info};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -17,81 +18,99 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::db::Database;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ActivatedFont {
-    pub face_id: i64,
-    pub path: String,
-    pub pinned: bool,
-}
-
+/// Estado em memória das ativações desta instância.
+/// `paths` guarda as faces registradas no Windows (várias faces podem compartilhar um arquivo).
+/// `pinned` é preferência do usuário: fixada não significa registrada agora.
 pub struct ActivationManager {
-    pub active_fonts: Arc<Mutex<HashSet<i64>>>,
-    pinned_fonts: Arc<Mutex<HashSet<i64>>>,
     paths: Mutex<HashMap<i64, PathBuf>>,
+    pinned: Mutex<HashSet<i64>>,
     operation: tokio::sync::Mutex<()>,
-    closed: std::sync::atomic::AtomicBool,
+    closed: AtomicBool,
 }
 
 impl ActivationManager {
     pub fn new() -> Self {
         Self {
-            active_fonts: Arc::new(Mutex::new(HashSet::new())),
-            pinned_fonts: Arc::new(Mutex::new(HashSet::new())),
             paths: Mutex::new(HashMap::new()),
+            pinned: Mutex::new(HashSet::new()),
             operation: tokio::sync::Mutex::new(()),
-            closed: std::sync::atomic::AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         }
     }
 
+    #[cfg(test)]
     pub async fn activate_face(&self, db: &Database, face_id: i64, path: &str) -> Result<()> {
-        let _operation = self.operation.lock().await;
-        anyhow::ensure!(
-            !self.closed.load(std::sync::atomic::Ordering::SeqCst),
-            "Ativação encerrada"
-        );
-        self.activate_face_locked(db, face_id, path).await
+        self.activate_many(db, vec![(face_id, path.to_string())]).await
     }
 
-    async fn activate_face_locked(&self, db: &Database, face_id: i64, path: &str) -> Result<()> {
-        anyhow::ensure!(
-            !self.closed.load(std::sync::atomic::Ordering::SeqCst),
-            "Ativação encerrada"
-        );
+    #[cfg(test)]
+    pub async fn deactivate_face(&self, db: &Database, face_id: i64, _path: &str) -> Result<()> {
+        self.deactivate_many(db, vec![face_id]).await
+    }
+
+    /// Ativa várias faces com um único WM_FONTCHANGE no final.
+    pub async fn activate_many(&self, db: &Database, faces: Vec<(i64, String)>) -> Result<()> {
+        let _operation = self.operation.lock().await;
+        let mut changed = false;
+        let mut errors = Vec::new();
+        for (face_id, path) in faces {
+            match self.activate_locked(db, face_id, &path).await {
+                Ok(registered) => changed |= registered,
+                Err(e) => errors.push(format!("Face {face_id}: {e:#}")),
+            }
+        }
+        if changed {
+            notify_font_change().await;
+        }
+        anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
+        Ok(())
+    }
+
+    /// Desativa várias faces com um único WM_FONTCHANGE no final.
+    pub async fn deactivate_many(&self, db: &Database, face_ids: Vec<i64>) -> Result<()> {
+        let _operation = self.operation.lock().await;
+        let mut changed = false;
+        let mut errors = Vec::new();
+        for face_id in face_ids {
+            match self.deactivate_locked(db, face_id).await {
+                Ok(unregistered) => changed |= unregistered,
+                Err(e) => errors.push(format!("Face {face_id}: {e:#}")),
+            }
+        }
+        if changed {
+            notify_font_change().await;
+        }
+        anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
+        Ok(())
+    }
+
+    /// Retorna `true` se o arquivo foi registrado agora no Windows.
+    async fn activate_locked(&self, db: &Database, face_id: i64, path: &str) -> Result<bool> {
+        anyhow::ensure!(!self.closed.load(Ordering::SeqCst), "Ativação encerrada");
         if self.is_active(face_id) {
-            return Ok(());
+            return Ok(false);
         }
         let path = std::fs::canonicalize(path).context("Arquivo de fonte não encontrado")?;
-        let already_loaded = self.paths.lock().unwrap().values().any(|p| p == &path);
+        let already_loaded = self.file_loaded(&path, None);
         if !already_loaded {
             register_font(&path, true)?;
         }
-        let pinned = self.is_pinned(face_id);
-        if let Err(err) = db.set_activation(face_id, pinned).await {
+        if let Err(err) = db.set_activation(face_id, self.is_pinned(face_id)).await {
             if !already_loaded {
                 let _ = register_font(&path, false);
             }
             return Err(err);
         }
         self.paths.lock().unwrap().insert(face_id, path);
-        self.active_fonts.lock().unwrap().insert(face_id);
-        if !already_loaded {
-            self.notify_font_change().await?;
-        }
-        Ok(())
+        Ok(!already_loaded)
     }
 
-    pub async fn deactivate_face(&self, db: &Database, face_id: i64, _path: &str) -> Result<()> {
-        let _operation = self.operation.lock().await;
-        let path = self.paths.lock().unwrap().get(&face_id).cloned();
-        let Some(path) = path else {
-            return Ok(());
+    /// Retorna `true` se o arquivo foi removido agora do Windows.
+    async fn deactivate_locked(&self, db: &Database, face_id: i64) -> Result<bool> {
+        let Some(path) = self.paths.lock().unwrap().get(&face_id).cloned() else {
+            return Ok(false);
         };
-        let shared = self
-            .paths
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(id, p)| *id != face_id && p == &path);
+        let shared = self.file_loaded(&path, Some(face_id));
         if !shared {
             register_font(&path, false)?;
         }
@@ -104,130 +123,107 @@ impl ActivationManager {
             }
         }
         self.paths.lock().unwrap().remove(&face_id);
-        self.active_fonts.lock().unwrap().remove(&face_id);
-        if !shared {
-            self.notify_font_change().await?;
-        }
-        Ok(())
-    }
-
-    pub async fn activate_family(&self, db: &Database, faces: Vec<(i64, String)>) -> Result<()> {
-        let mut errors = Vec::new();
-        for (face_id, path) in faces {
-            if let Err(e) = self.activate_face(db, face_id, &path).await {
-                errors.push(format!("Face {}: {}", face_id, e));
-            }
-        }
-        anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
-        Ok(())
-    }
-
-    pub async fn deactivate_family(&self, db: &Database, faces: Vec<(i64, String)>) -> Result<()> {
-        let mut errors = Vec::new();
-        for (face_id, path) in faces {
-            if let Err(e) = self.deactivate_face(db, face_id, &path).await {
-                errors.push(format!("Face {}: {}", face_id, e));
-            }
-        }
-        anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
-        Ok(())
+        Ok(!shared)
     }
 
     pub async fn pin_face(&self, db: &Database, face_id: i64) -> Result<()> {
         let _operation = self.operation.lock().await;
         db.set_activation(face_id, true).await?;
-        self.pinned_fonts.lock().unwrap().insert(face_id);
+        self.pinned.lock().unwrap().insert(face_id);
         Ok(())
     }
 
     pub async fn unpin_face(&self, db: &Database, face_id: i64) -> Result<()> {
         let _operation = self.operation.lock().await;
-        // Se não está ativa, remover ativação
-        if !self.active_fonts.lock().unwrap().contains(&face_id) {
-            db.remove_activation(face_id).await?;
-        } else {
+        if self.is_active(face_id) {
             db.set_activation(face_id, false).await?;
+        } else {
+            db.remove_activation(face_id).await?;
         }
-        self.pinned_fonts.lock().unwrap().remove(&face_id);
+        self.pinned.lock().unwrap().remove(&face_id);
         Ok(())
     }
 
-    pub async fn restore_pinned(&self, db: &Database) -> Result<()> {
-        let _operation = self.operation.lock().await;
-        let pinned = db.get_pinned_faces().await?;
-        info!("Restaurando {} fontes fixadas", pinned.len());
-
-        self.pinned_fonts
-            .lock()
-            .unwrap()
-            .extend(pinned.iter().copied());
-        for face_id in pinned {
-            // Buscar caminho do arquivo
-            if let Some(path) = self.get_face_path(db, face_id).await? {
-                if let Err(e) = self.activate_face_locked(db, face_id, &path).await {
-                    error!("Erro ao restaurar face {}: {}", face_id, e);
-                } else {
-                    self.pinned_fonts.lock().unwrap().insert(face_id);
-                }
+    /// Desativa e esquece as faces (ex.: pasta removida da biblioteca).
+    pub async fn forget_faces(&self, db: &Database, face_ids: Vec<i64>) -> Result<()> {
+        {
+            let mut pinned = self.pinned.lock().unwrap();
+            for id in &face_ids {
+                pinned.remove(id);
             }
         }
-        Ok(())
+        self.deactivate_many(db, face_ids).await
     }
 
-    pub(crate) async fn get_face_path(
-        &self,
-        db: &Database,
-        face_id: i64,
-    ) -> Result<Option<String>> {
-        db.with_connection(move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT f.path FROM faces fa JOIN files f ON fa.file_id = f.id WHERE fa.id = ?",
-            )?;
-            let path = match stmt.query_row(params![face_id], |row| row.get(0)) {
-                Ok(p) => Some(p),
-                Err(rusqlite::Error::QueryReturnedNoRows) => None,
-                Err(e) => return Err(e.into()),
-            };
-            Ok(path)
-        })
-        .await
-    }
-
-    async fn notify_font_change(&self) -> Result<()> {
-        tokio::task::spawn_blocking(|| unsafe {
-            let mut result = 0;
-            SendMessageTimeoutW(
-                HWND_BROADCAST,
-                WM_FONTCHANGE,
-                WPARAM(0),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG,
-                1000,
-                Some(&mut result),
-            );
+    /// Reativa as fontes fixadas. Registros não fixados que sobraram de um
+    /// encerramento forçado são descartados, pois não estão mais ativos.
+    pub async fn restore_pinned(&self, db: &Database) -> Result<()> {
+        db.with_connection(|conn| {
+            conn.execute("DELETE FROM activations WHERE pinned = 0", [])?;
+            Ok(())
         })
         .await?;
+        let pinned = db.get_pinned_faces().await?;
+        info!("Restaurando {} fontes fixadas", pinned.len());
+        self.pinned.lock().unwrap().extend(pinned.iter().copied());
+        let mut faces = Vec::new();
+        for face_id in pinned {
+            match self.get_face_path(db, face_id).await {
+                Ok(Some(path)) => faces.push((face_id, path)),
+                Ok(None) => {}
+                Err(e) => error!("Erro ao localizar face fixada {}: {}", face_id, e),
+            }
+        }
+        if let Err(e) = self.activate_many(db, faces).await {
+            error!("Erro ao restaurar fontes fixadas: {}", e);
+        }
         Ok(())
+    }
+
+    pub(crate) async fn get_face_path(&self, db: &Database, face_id: i64) -> Result<Option<String>> {
+        db.face_path(face_id).await
+    }
+
+    pub async fn shutdown(&self) {
+        let _operation = self.operation.lock().await;
+        self.closed.store(true, Ordering::SeqCst);
+        let files: HashSet<_> = self.paths.lock().unwrap().values().cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        for path in files {
+            match register_font(&path, false) {
+                Ok(()) => self.paths.lock().unwrap().retain(|_, p| *p != path),
+                Err(err) => error!("Erro ao encerrar ativação: {}", err),
+            }
+        }
+        notify_font_change().await;
+    }
+
+    /// Algum registro (exceto `except`) usa este arquivo?
+    fn file_loaded(&self, path: &Path, except: Option<i64>) -> bool {
+        self.paths
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(id, p)| Some(*id) != except && p == path)
     }
 
     pub fn is_active(&self, face_id: i64) -> bool {
-        self.active_fonts.lock().unwrap().contains(&face_id)
+        self.paths.lock().unwrap().contains_key(&face_id)
     }
 
     pub fn is_pinned(&self, face_id: i64) -> bool {
-        self.pinned_fonts.lock().unwrap().contains(&face_id)
+        self.pinned.lock().unwrap().contains(&face_id)
     }
 
+    #[cfg(test)]
     pub fn get_active_count(&self) -> usize {
-        self.active_fonts.lock().unwrap().len()
-    }
-
-    pub fn get_pinned_count(&self) -> usize {
-        self.pinned_fonts.lock().unwrap().len()
+        self.paths.lock().unwrap().len()
     }
 
     pub fn get_active_face_ids(&self) -> Vec<i64> {
-        self.active_fonts.lock().unwrap().iter().copied().collect()
+        self.paths.lock().unwrap().keys().copied().collect()
     }
 }
 
@@ -236,18 +232,32 @@ impl Default for ActivationManager {
         Self::new()
     }
 }
+
+/// Avisa os outros programas, fora da thread da interface.
+async fn notify_font_change() {
+    let _ = tokio::task::spawn_blocking(|| unsafe {
+        let mut result = 0;
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_FONTCHANGE,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            1000,
+            Some(&mut result),
+        );
+    })
+    .await;
+}
+
 // Flags zero: registro enumerável na sessão, visível a outros processos.
 // A API não oferece GetLastError para estas operações.
-fn register_font(path: &std::path::Path, add: bool) -> Result<()> {
+fn register_font(path: &Path, add: bool) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let ok = unsafe {
         if add {
-            AddFontResourceExW(
-                PCWSTR(wide.as_ptr()),
-                FONT_RESOURCE_CHARACTERISTICS(0),
-                None,
-            ) != 0
+            AddFontResourceExW(PCWSTR(wide.as_ptr()), FONT_RESOURCE_CHARACTERISTICS(0), None) != 0
         } else {
             RemoveFontResourceExW(PCWSTR(wide.as_ptr()), 0, None).as_bool()
         }
@@ -261,30 +271,88 @@ fn register_font(path: &std::path::Path, add: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct ActivationEntry {
+    face_id: i64,
+    path: String,
+    family: String,
+    subfamily: String,
+    active: bool,
+    pinned: bool,
+}
+
 impl ActivationManager {
-    pub async fn shutdown(&self) {
-        let _operation = self.operation.lock().await;
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
-        let paths: HashSet<_> = self.paths.lock().unwrap().values().cloned().collect();
-        for path in paths {
-            match register_font(&path, false) {
-                Ok(()) => {
-                    let mut paths = self.paths.lock().unwrap();
-                    let ids: Vec<_> = paths
-                        .iter()
-                        .filter(|(_, p)| **p == path)
-                        .map(|(id, _)| *id)
-                        .collect();
-                    for id in ids {
-                        paths.remove(&id);
-                        self.active_fonts.lock().unwrap().remove(&id);
-                    }
-                }
-                Err(err) => error!("Erro ao encerrar ativação: {}", err),
-            }
+    pub async fn list_entries(&self, db: &Database) -> Result<Vec<ActivationEntry>> {
+        let mut entries = db.with_connection(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fa.id, f.path, fa.family, fa.subfamily, COALESCE(a.pinned, 0)
+                 FROM faces fa JOIN files f ON f.id = fa.file_id
+                 LEFT JOIN activations a ON a.face_id = fa.id
+                 WHERE fa.status = 'ok'
+                 ORDER BY fa.family, fa.subfamily",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ActivationEntry {
+                    face_id: row.get(0)?,
+                    path: row.get(1)?,
+                    family: row.get(2)?,
+                    subfamily: row.get(3)?,
+                    active: false,
+                    pinned: row.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await?;
+        for entry in &mut entries {
+            entry.active = self.is_active(entry.face_id);
         }
-        let _ = self.notify_font_change().await;
+        Ok(entries)
     }
+}
+
+/// Importa um único arquivo (fluxo da tela Ativação), usando o mesmo parser do indexador.
+/// A pasta é registrada sem monitoramento; o arquivo original nunca é alterado.
+pub async fn import_activation_font(db: &Database, path: String) -> Result<i64> {
+    let path = std::fs::canonicalize(path).context("Fonte não encontrada")?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    anyhow::ensure!(
+        matches!(extension.as_str(), "ttf" | "otf"),
+        "Escolha um arquivo TTF ou OTF"
+    );
+    let parent = path
+        .parent()
+        .context("Pasta da fonte indisponível")?
+        .to_string_lossy()
+        .into_owned();
+    let folder_id = db
+        .with_connection(move |conn| {
+            conn.execute(
+                "INSERT INTO folders(path, watch) VALUES (?, 0) ON CONFLICT(path) DO NOTHING",
+                [&parent],
+            )?;
+            Ok(conn.query_row("SELECT id FROM folders WHERE path = ?", [&parent], |r| r.get(0))?)
+        })
+        .await?;
+    let parsed = tokio::task::spawn_blocking(move || crate::indexer::parse_file(folder_id, &path)).await?;
+    if let Some(err) = &parsed.error {
+        anyhow::bail!("Fonte inválida: {err}");
+    }
+    let file_path = parsed.path.clone();
+    crate::indexer::persist_files(db, vec![parsed]).await?;
+    db.with_connection(move |conn| {
+        Ok(conn.query_row(
+            "SELECT fa.id FROM faces fa JOIN files f ON f.id = fa.file_id
+             WHERE f.path = ? AND fa.face_index = 0",
+            params![file_path],
+            |r| r.get(0),
+        )?)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -416,99 +484,6 @@ mod tests {
         );
         Ok(())
     }
-}
-
-#[derive(serde::Serialize)]
-pub struct ActivationEntry {
-    face_id: i64,
-    path: String,
-    family: String,
-    subfamily: String,
-    active: bool,
-    pinned: bool,
-}
-
-impl ActivationManager {
-    pub async fn list_entries(&self, db: &Database) -> Result<Vec<ActivationEntry>> {
-        let _operation = self.operation.lock().await;
-        let mut entries = db.with_connection(|conn| {
-            let mut stmt = conn.prepare("SELECT fa.id, f.path, fa.family, fa.subfamily, COALESCE(a.pinned, 0) FROM faces fa JOIN files f ON f.id = fa.file_id LEFT JOIN activations a ON a.face_id = fa.id ORDER BY fa.family, fa.subfamily")?;
-            let rows = stmt.query_map([], |row| Ok(ActivationEntry {
-                face_id: row.get(0)?, path: row.get(1)?, family: row.get(2)?,
-                subfamily: row.get(3)?, active: false, pinned: row.get(4)?,
-            }))?;
-            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
-        }).await?;
-        for entry in &mut entries {
-            entry.active = self.is_active(entry.face_id);
-        }
-        Ok(entries)
-    }
-}
-
-// Importação de um arquivo para a prova da Fase 1, sem varrer pastas.
-pub async fn import_activation_font(db: &Database, path: String) -> Result<i64> {
-    let metadata = tokio::task::spawn_blocking(move || -> Result<_> {
-        use read_fonts::TableProvider;
-        let path = std::fs::canonicalize(path).context("Fonte não encontrada")?;
-        let extension = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        anyhow::ensure!(
-            matches!(extension.as_str(), "ttf" | "otf"),
-            "Escolha um arquivo TTF ou OTF"
-        );
-        let bytes = std::fs::read(&path)?;
-        let font = read_fonts::FontRef::new(&bytes)
-            .context("Fonte inválida ou coleção não suportada neste fluxo")?;
-        let name = font.name().context("Fonte sem tabela de nomes válida")?;
-        let get_name = |id: read_fonts::types::NameId| -> Option<String> {
-            name.name_record()
-                .iter()
-                .filter(|r| r.name_id() == id)
-                .filter_map(|r| r.string(name.string_data()).ok())
-                .map(|s| s.to_string())
-                .find(|s| !s.is_empty())
-        };
-        let family = get_name(read_fonts::types::NameId::FAMILY_NAME)
-            .context("Fonte sem nome de família")?;
-        let subfamily =
-            get_name(read_fonts::types::NameId::SUBFAMILY_NAME).unwrap_or_else(|| "Regular".into());
-        let full_name =
-            get_name(read_fonts::types::NameId::FULL_NAME).unwrap_or_else(|| family.clone());
-        let postscript = get_name(read_fonts::types::NameId::POSTSCRIPT_NAME)
-            .context("Fonte sem nome PostScript")?;
-        let hash = format!("{:016x}", xxhash_rust::xxh3::xxh3_64(&bytes));
-        let size = bytes.len() as i64;
-        let parent = path
-            .parent()
-            .context("Pasta da fonte indisponível")?
-            .to_string_lossy()
-            .into_owned();
-        Ok((
-            path.to_string_lossy().into_owned(),
-            parent,
-            family,
-            subfamily,
-            full_name,
-            postscript,
-            hash,
-            size,
-            extension,
-        ))
-    })
-    .await??;
-    db.with_transaction(move |tx| {
-        let (path, parent, family, subfamily, full_name, postscript, hash, size, format) = metadata;
-        tx.execute("INSERT INTO folders(path, watch) VALUES (?, 0) ON CONFLICT(path) DO NOTHING", [&parent])?;
-        let folder_id: i64 = tx.query_row("SELECT id FROM folders WHERE path = ?", [&parent], |r| r.get(0))?;
-        tx.execute("INSERT INTO files(folder_id, path, size, mtime, hash, format) VALUES (?, ?, ?, 0, ?, ?) ON CONFLICT(path) DO NOTHING", params![folder_id, path, size, hash, format])?;
-        let file_id: i64 = tx.query_row("SELECT id FROM files WHERE path = ?", [&path], |r| r.get(0))?;
-        tx.execute("INSERT INTO faces(file_id, face_index, family, subfamily, full_name, postscript_name) VALUES (?, 0, ?, ?, ?, ?) ON CONFLICT(file_id, face_index) DO NOTHING", params![file_id, family, subfamily, full_name, postscript])?;
-        Ok(tx.query_row("SELECT id FROM faces WHERE file_id = ? AND face_index = 0", [file_id], |r| r.get(0))?)
-    }).await
 }
 
 #[cfg(test)]

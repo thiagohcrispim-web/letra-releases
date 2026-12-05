@@ -33,5 +33,5 @@ validation-profile/
 # Pastas locais organizadas
 logs/
 ferramentas/
-segredos/
+Chaves/
 builds/

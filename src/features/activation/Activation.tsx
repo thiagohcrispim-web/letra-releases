@@ -17,6 +17,9 @@ export function Activation() {
   const [entries, setEntries] = useState<ActivationEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [imported, setImported] = useState<Set<number>>(new Set())
+  // A biblioteca completa fica na tela Biblioteca; aqui só o que está em uso ou foi escolhido agora.
+  const visible = entries.filter((entry) => entry.active || entry.pinned || imported.has(entry.face_id))
 
   const refresh = useCallback(async () => {
     const rows = await invokeSafe<ActivationEntry[]>(COMMANDS.list_activation_entries)
@@ -49,7 +52,9 @@ export function Activation() {
       const path = await invokeSafe<string | null>(COMMANDS.open_file_dialog, {
         filters: [['Fontes desktop', ['ttf', 'otf']]],
       })
-      if (path) await invokeSafe(COMMANDS.import_activation_font, { path })
+      if (!path) return
+      const id = await invokeSafe<number>(COMMANDS.import_activation_font, { path })
+      setImported((prev) => new Set(prev).add(id))
     })
   }
 
@@ -72,9 +77,9 @@ export function Activation() {
         <p className="text-sm text-muted mb-4">
           Escolha um arquivo TTF ou OTF e ative para usar em outros aplicativos. Fixar faz a fonte voltar ativa na próxima abertura do Letra.
         </p>
-        {entries.length === 0 && <p className="py-8 text-muted">Nenhuma fonte selecionada. Use “Escolher fonte” para começar.</p>}
+        {visible.length === 0 && <p className="py-8 text-muted">Nenhuma fonte selecionada. Use “Escolher fonte” para começar.</p>}
         <div className="flex flex-col gap-3">
-          {entries.map((entry) => (
+          {visible.map((entry) => (
             <div key={entry.face_id} className="flex items-center gap-4 p-4 border border-border rounded-lg bg-bg-elevated">
               <div className="flex-1 min-w-0">
                 <p className="font-medium">{entry.family} · {entry.subfamily}</p>
