@@ -11,6 +11,7 @@ mod glyphs;
 mod sidecar;
 mod system;
 mod online;
+mod autotag;
 #[cfg(test)]
 mod perf_bench;
 
@@ -166,6 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::list_tags,
             commands::set_face_tag,
             commands::list_face_tags,
+            commands::rename_tag,
+            commands::set_tag_color,
+            commands::auto_tag_preview,
+            commands::apply_auto_tags,
+            commands::clear_auto_tags,
             commands::list_smart_collections,
             commands::save_smart_collection,
             commands::delete_smart_collection,

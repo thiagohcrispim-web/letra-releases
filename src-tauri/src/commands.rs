@@ -725,3 +725,36 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     app.restart();
 }
+
+#[command]
+pub async fn rename_tag(state: State<'_, AppState>, tag_id: i64, name: String) -> Result<(), String> {
+    let name = name.trim().to_string();
+    if name.is_empty() { return Err("O nome da tag não pode ficar vazio.".into()); }
+    state.db.rename_tag(tag_id, name).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn set_tag_color(state: State<'_, AppState>, tag_id: i64, color: Option<String>) -> Result<(), String> {
+    state.db.set_tag_color(tag_id, color).await.map_err(|e| e.to_string())
+}
+
+/// Prévia das tags automáticas (não grava nada).
+#[command]
+pub async fn auto_tag_preview(state: State<'_, AppState>) -> Result<Vec<crate::autotag::AutoTagPreview>, String> {
+    let pairs = crate::autotag::compute(&state.db).await.map_err(|e| e.to_string())?;
+    Ok(crate::autotag::summarize(&pairs))
+}
+
+/// Aplica as tags automáticas escolhidas (nomes da prévia). Devolve quantas marcações entraram.
+#[command]
+pub async fn apply_auto_tags(state: State<'_, AppState>, names: Vec<String>) -> Result<usize, String> {
+    let wanted: std::collections::HashSet<String> = names.into_iter().collect();
+    let pairs = crate::autotag::compute(&state.db).await.map_err(|e| e.to_string())?;
+    let pairs = pairs.into_iter().filter(|(_, n, _)| wanted.contains(n)).map(|(id, n, _)| (id, n)).collect();
+    state.db.apply_auto_tags(pairs).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn clear_auto_tags(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_auto_tags().await.map_err(|e| e.to_string())
+}

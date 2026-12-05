@@ -1,13 +1,16 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
-import { Pin, Star, FolderPlus, X } from 'lucide-react'
+import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight, Tag as TagIcon } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { FilterChips } from './FilterChips'
 import { PreviewText } from './PreviewText'
-import { filterFamilies, hasActiveFilters, representativeFace } from './filtering'
+import { displayFormat, filterFamilies, hasActiveFilters, representativeFace } from './filtering'
+import { buildRows, groupFamilies, sortFamilies } from './grouping'
+import { TagPicker } from './TagPicker'
+import { FormatBadge } from '@components/Badge'
 import { EmptyState } from '@components/EmptyState'
 import { SearchX } from 'lucide-react'
 import { useFocusTrap } from '@lib/useFocusTrap'
@@ -15,6 +18,7 @@ import './library.css'
 
 const CARD_MIN = 220
 const GRID_ROW = 188
+const HEADER_ROW = 40
 
 /** Espera a pessoa parar de digitar antes de consultar o índice. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -33,6 +37,12 @@ export function Library() {
   const viewMode = useStore((s) => s.viewMode)
   const previewText = useStore((s) => s.previewText)
   const previewSize = useStore((s) => s.previewSize)
+  const groupBy = useStore((s) => s.groupBy)
+  const sortBy = useStore((s) => s.sortBy)
+  const collapsedGroups = useStore((s) => s.collapsedGroups)
+  const folders = useStore((s) => s.folders)
+  const tags = useStore((s) => s.tags)
+  const faceTags = useStore((s) => s.faceTags)
   const activeFaceIds = useStore((s) => s.activeFaceIds)
   const favoriteFaceIds = useStore((s) => s.favoriteFaceIds)
   const selectedFamilies = useStore((s) => s.selectedFamilies)
@@ -62,10 +72,10 @@ export function Library() {
   }, [query])
 
   const filtered = useMemo(
-    () => filterFamilies(families, { query: searchQuery, ftsIds, filters, activeIds: activeFaceIds, favoriteIds: favoriteFaceIds, onlyFaceIds }),
-    [families, searchQuery, ftsIds, filters, activeFaceIds, favoriteFaceIds, onlyFaceIds]
+    () => sortFamilies(filterFamilies(families, { query: searchQuery, ftsIds, filters, activeIds: activeFaceIds, favoriteIds: favoriteFaceIds, onlyFaceIds, faceTags }), sortBy),
+    [families, searchQuery, ftsIds, filters, activeFaceIds, favoriteFaceIds, onlyFaceIds, faceTags, sortBy]
   )
-  const order = useMemo(() => filtered.map((f) => f.family), [filtered])
+  const sections = useMemo(() => groupFamilies(filtered, groupBy, { folders, tags, faceTags }), [filtered, groupBy, folders, tags, faceTags])
   const selectedSet = useMemo(() => new Set(selectedFamilies), [selectedFamilies])
 
   // Largura do contêiner define quantas colunas a grade tem (o contêiner só existe com resultados).
@@ -81,18 +91,20 @@ export function Library() {
   }, [isEmpty])
 
   const columns = viewMode === 'grid' ? Math.max(1, Math.floor((width - 32) / CARD_MIN)) : 1
-  const rowCount = Math.ceil(filtered.length / columns)
+  const collapsedSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups])
+  const { rows, order, rowOf } = useMemo(() => buildRows(sections, columns, collapsedSet), [sections, columns, collapsedSet])
   const posterHeight = Math.round(Math.min(previewSize, 300) * 1.3 + 64)
   const rowHeight = viewMode === 'list' ? 64 : viewMode === 'grid' ? GRID_ROW : posterHeight
 
   const virtualizer = useVirtualizer({
-    count: rowCount,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: (i) => (rows[i]?.kind === 'header' ? HEADER_ROW : rowHeight),
+    getItemKey: (i) => rows[i]?.key ?? i,
     overscan: viewMode === 'list' ? 12 : 4,
   })
   // A altura muda com o modo e com o tamanho da prévia.
-  useEffect(() => { virtualizer.measure() }, [rowHeight, columns, virtualizer])
+  useEffect(() => { virtualizer.measure() }, [rowHeight, columns, rows, virtualizer])
 
   const { selectFamily, setPanelFamily, setFacesActive, setFavorites } = useStore.getState()
 
@@ -116,6 +128,8 @@ export function Library() {
   // Clique direito: menu com "Converter para…" (a família, ou a seleção se ela fizer parte).
   const [menu, setMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  // Faces abertas no seletor de tags (null = fechado).
+  const [tagIds, setTagIds] = useState<number[] | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   useFocusTrap(menuRef, menu !== null, closeMenu)
   const openMenu = (family: FamilyGroup, e: MouseEvent) => {
@@ -149,7 +163,7 @@ export function Library() {
     if (!family) return true
     selectFamily(family, e.shiftKey ? 'range' : 'single', order)
     if (!e.shiftKey) setPanelFamily(family)
-    virtualizer.scrollToIndex(Math.floor(next / columns), { align: 'auto' })
+    virtualizer.scrollToIndex(rowOf.get(family) ?? 0, { align: 'auto' })
     return true
   }
 
@@ -166,6 +180,10 @@ export function Library() {
       e.preventDefault()
       const box = scrollRef.current?.getBoundingClientRect()
       setMenu({ x: (box?.left ?? 0) + 24, y: (box?.top ?? 0) + 24, ids: selectedFaceIds() })
+    } else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey) {
+      // T: tags das selecionadas.
+      e.preventDefault()
+      setTagIds(selectedFaceIds())
     } else if (e.key === ' ') {
       // Espaço: ativa as selecionadas; se todas já estão ativas, desativa.
       e.preventDefault()
@@ -204,11 +222,15 @@ export function Library() {
             <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
               Converter para… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
             </button>
+            <button type="button" role="menuitem" onClick={() => { setTagIds(menu.ids); setMenu(null) }}>
+              <TagIcon size={14} aria-hidden="true" /> Tags… <span className="muted">(T)</span>
+            </button>
             <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
             <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
           </div>
         </div>
       )}
+      {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
       <FilterChips resultCount={filtered.length} />
 
       {(activeCollection || activeSmart) && (
@@ -229,6 +251,7 @@ export function Library() {
           count={selectedFamilies.length}
           onActivate={(active) => setFacesActive(selectedFaceIds(), active)}
           onFavorite={() => setFavorites(selectedFaceIds(), true).catch(console.error)}
+          onTags={() => setTagIds(selectedFaceIds())}
           onClear={() => useStore.setState({ selectedFamilies: [] })}
         />
       )}
@@ -249,23 +272,34 @@ export function Library() {
         <div ref={scrollRef} className="lib-scroll" tabIndex={0} onKeyDown={onKeyDown}
           role={viewMode === 'grid' ? 'grid' : 'listbox'} aria-multiselectable="true" aria-label="Famílias de fontes">
           <div className="lib-canvas" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((row) => {
-              const style = { top: 0, height: row.size, transform: `translateY(${row.start}px)` }
-              if (viewMode === 'grid') {
-                const items = filtered.slice(row.index * columns, row.index * columns + columns)
+            {virtualizer.getVirtualItems().map((v) => {
+              const row = rows[v.index]
+              const style = { top: 0, height: v.size, transform: `translateY(${v.start}px)` }
+              if (row.kind === 'header') {
+                const groupKey = row.key.slice(2)
                 return (
-                  <div key={row.key} className="lib-grid-row" role="row" style={{ ...style, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-                    {items.map((family) => (
+                  <button key={v.key} type="button" className="lib-group" style={style} aria-expanded={!row.collapsed}
+                    onClick={() => useStore.getState().toggleGroup(groupKey)}>
+                    {row.collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                    <span className="lib-group__label">{row.label}</span>
+                    <span className="lib-group__count">{row.count.toLocaleString('pt-BR')} {row.count === 1 ? 'família' : 'famílias'}</span>
+                  </button>
+                )
+              }
+              if (viewMode === 'grid') {
+                return (
+                  <div key={v.key} className="lib-grid-row" role="row" style={{ ...style, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+                    {row.families.map((family) => (
                       <FamilyCard key={family.family} family={family} selected={selectedSet.has(family.family)}
                         onClick={(e) => onItemClick(family.family, e)} onDragStart={(e) => onDragStart(family, e)} onContextMenu={(e) => openMenu(family, e)} />
                     ))}
                   </div>
                 )
               }
-              const family = filtered[row.index]
+              const family = row.families[0]
               return (
-                <FamilyRow key={family.family} family={family} poster={viewMode === 'poster'} style={style}
-                  text={previewText} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
+                <FamilyRow key={v.key} family={family} poster={viewMode === 'poster'} style={style}
+                  text={previewText || family.family} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
                   selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)}
                   onDragStart={(e) => onDragStart(family, e)} onContextMenu={(e) => openMenu(family, e)} />
               )
@@ -277,7 +311,8 @@ export function Library() {
   )
 }
 
-function SelectionBar({ count, collections, onAddToCollection, onActivate, onFavorite, onClear }: {
+function SelectionBar({ count, collections, onAddToCollection, onActivate, onFavorite, onTags, onClear }: {
+  onTags: () => void
   count: number
   collections: Array<{ id: number; name: string }>
   onAddToCollection: (id: number) => void
@@ -291,6 +326,7 @@ function SelectionBar({ count, collections, onAddToCollection, onActivate, onFav
       <Button size="sm" variant="primary" onClick={() => onActivate(true)}>Ativar</Button>
       <Button size="sm" variant="secondary" onClick={() => onActivate(false)}>Desativar</Button>
       <Button size="sm" variant="ghost" leftIcon={<Star size={14} />} onClick={onFavorite}>Favoritar (F)</Button>
+      <Button size="sm" variant="ghost" leftIcon={<TagIcon size={14} />} onClick={onTags}>Tags (T)</Button>
       {collections.length > 0 && (
         <select aria-label="Adicionar à coleção" value="" onChange={(e) => e.target.value && onAddToCollection(Number(e.target.value))}>
           <option value="">Adicionar à coleção…</option>
@@ -330,6 +366,17 @@ function ActivationSwitch({ family }: { family: FamilyGroup }) {
   )
 }
 
+/** Selos de formato da família (OTF, TTF, Variável…), cada um com sua cor. */
+function FamilyBadges({ family }: { family: FamilyGroup }) {
+  const formats = [...new Set(family.faces.map(displayFormat))]
+  return (
+    <>
+      {family.hasVariable && <FormatBadge format="Variável" />}
+      {formats.map((fmt) => <FormatBadge key={fmt} format={fmt} />)}
+    </>
+  )
+}
+
 function FavoriteButton({ family }: { family: FamilyGroup }) {
   const st = useFamilyState(family)
   return (
@@ -360,8 +407,7 @@ function FamilyRow({ family, poster, style, text, size, selected, onClick, onDra
     <div className="lib-row__meta">
       <div className="lib-row__name">
         <span>{family.family}</span>
-        {family.hasVariable && <span className="lib-badge lib-badge--accent">VAR</span>}
-        {family.formats.map((fmt) => <span key={fmt} className="lib-badge">{fmt}</span>)}
+        <FamilyBadges family={family} />
         {st.pinned && <Pin size={12} aria-label="Fixada" style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
       </div>
       <div className="lib-row__sub">
@@ -403,7 +449,10 @@ function FamilyCard({ family, selected, onClick, onDragStart, onContextMenu }: {
     <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
       <div className="lib-card__aa"><PreviewText faceId={rep.id} text="Aa" size={64} /></div>
       <div className="lib-card__foot">
-        <strong title={family.family}>{family.family}</strong>
+        <span className="lib-card__name">
+          <strong title={family.family}>{family.family}</strong>
+          <FamilyBadges family={family} />
+        </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <FavoriteButton family={family} />
           <ActivationSwitch family={family} />

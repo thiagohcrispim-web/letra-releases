@@ -92,3 +92,55 @@ async fn perf_metas_da_secao_4() {
 }
 
 
+
+/// Indexa uma pasta real (só leitura, banco temporário) e mostra a prévia das tags automáticas.
+/// `$env:LETRA_REAL_DIR="G:\..."; cargo test --release perf_pasta_real -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "pasta real: precisa de LETRA_REAL_DIR"]
+async fn perf_pasta_real() {
+    let pasta = std::env::var("LETRA_REAL_DIR").expect("defina LETRA_REAL_DIR");
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::new(&tmp.path().join("real.db")).await.unwrap());
+    db.add_folder(&pasta, false).await.unwrap();
+    let indexer = Arc::new(Indexer::new(Arc::clone(&db)));
+    let inicio = Instant::now();
+    indexer.start_indexing().await.unwrap();
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if !indexer.get_status().await.running { break; }
+    }
+    let indexacao = inicio.elapsed();
+    let faces = db.library_faces().await.unwrap();
+    let familias: std::collections::HashSet<_> = faces.iter().map(|f| f.face.family.clone()).collect();
+    let status = indexer.get_status().await;
+    println!("indexação: {:.1} s · {} faces · {} famílias · {} erros de varredura", indexacao.as_secs_f64(), faces.len(), familias.len(), status.errors.len());
+    let mut por_status = std::collections::BTreeMap::<String, usize>::new();
+    for f in &faces { *por_status.entry(f.status.clone()).or_default() += 1; }
+    println!("arquivos por estado: {por_status:?}");
+
+    let t = Instant::now();
+    let pares = crate::autotag::compute(&db).await.unwrap();
+    let resumo = crate::autotag::summarize(&pares);
+    println!("tags automáticas: {} marcações, {} tags, em {:.1} s", pares.len(), resumo.len(), t.elapsed().as_secs_f64());
+    for item in resumo.iter().take(60) { println!("  {:>6}  {:<10} {}", item.count, item.origin, item.name); }
+}
+
+/// Só as tags de pasta da pasta real (lista caminhos, não abre fontes).
+#[test]
+#[ignore = "pasta real: precisa de LETRA_REAL_DIR"]
+fn perf_tags_de_pasta_real() {
+    let pasta = std::env::var("LETRA_REAL_DIR").expect("defina LETRA_REAL_DIR");
+    let mut contagem = std::collections::BTreeMap::<String, usize>::new();
+    let mut arquivos = 0;
+    for entry in walkdir::WalkDir::new(&pasta).into_iter().flatten() {
+        let ext = entry.path().extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2") { continue; }
+        arquivos += 1;
+        let canon = format!("{}{}", r"\\?\", entry.path().display());
+        for tag in crate::autotag::folder_tags(&pasta, &canon) { *contagem.entry(tag).or_default() += 1; }
+    }
+    let mut lista: Vec<_> = contagem.into_iter().collect();
+    lista.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("{arquivos} arquivos, {} tags de pasta", lista.len());
+    for (tag, n) in lista { println!("  {n:>6}  {tag}"); }
+}

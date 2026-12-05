@@ -4,6 +4,9 @@ import { Chip } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { CLASSIFICATIONS, hasActiveFilters } from './filtering'
+import { FilterPanel } from './FilterPanel'
+import { GROUP_OPTIONS, SORT_OPTIONS } from './grouping'
+import type { GroupBy, SortBy } from '@lib/store'
 
 const VIEWS = [
   { mode: 'list', icon: List, label: 'Lista' },
@@ -22,6 +25,10 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
   const supportsTextIds = useStore((s) => s.supportsTextIds)
   const previewText = useStore((s) => s.previewText)
   const [checking, setChecking] = useState(false)
+  const [panel, setPanel] = useState(false)
+  const groupBy = useStore((s) => s.groupBy)
+  const sortBy = useStore((s) => s.sortBy)
+  const extraActive = filters.formats.length + filters.tagIds.length + (filters.folder ? 1 : 0)
 
   // Lê o cmap de cada fonte no núcleo; pode levar alguns segundos em bibliotecas grandes.
   const toggleSupports = async () => {
@@ -56,6 +63,7 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
   )
 
   return (
+    <>
     <div className="lib-filters" role="toolbar" aria-label="Filtros da biblioteca">
       {CLASSIFICATIONS.map((c) => chip(c.label, filters.classification.includes(c.value), () => toggleClass(c.value)))}
       <span className="lib-filters__sep" aria-hidden="true" />
@@ -92,9 +100,24 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
           <option value="112-200">Expandida</option>
         </select>
       </label>
+      <span className="lib-filters__sep" aria-hidden="true" />
+      <Chip size="sm" variant={panel || extraActive ? 'selected' : 'default'} aria-expanded={panel} onClick={() => setPanel(!panel)}
+        label={extraActive ? `Mais filtros (${extraActive})` : 'Mais filtros'} />
       {hasActiveFilters(filters) && chip('Limpar', false, clearFilters)}
       {(hasActiveFilters(filters) || searchQuery.trim()) && chip('Salvar como coleção inteligente', false, saveSmart)}
       <span className="lib-filters__spacer" />
+      <label className="lib-filters__range">
+        Agrupar
+        <select aria-label="Agrupar por" value={groupBy} onChange={(e) => useStore.getState().setGroupBy(e.target.value as GroupBy)}>
+          {GROUP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
+      <label className="lib-filters__range">
+        Ordenar
+        <select aria-label="Ordenar por" value={sortBy} onChange={(e) => useStore.getState().setSortBy(e.target.value as SortBy)}>
+          {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
       <span className="lib-filters__range" aria-live="polite">{resultCount.toLocaleString('pt-BR')} famílias</span>
       <div className="lib-views" role="group" aria-label="Modo de visualização">
         {VIEWS.map(({ mode, icon: Icon, label }) => (
@@ -104,5 +127,7 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
         ))}
       </div>
     </div>
+    {panel && <FilterPanel />}
+    </>
   )
 }

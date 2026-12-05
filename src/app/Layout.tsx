@@ -49,6 +49,14 @@ export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
+  const previewRef = useRef<HTMLInputElement>(null)
+  const customPreviewTexts = useStore((s) => s.customPreviewTexts)
+  const onPresetChoice = (value: string) => {
+    const { setCustomPreviewTexts } = useStore.getState()
+    if (value.startsWith('t:')) setPreviewText(value.slice(2))
+    else if (value === 'save') setCustomPreviewTexts([previewText, ...customPreviewTexts].slice(0, 20))
+    else if (value === 'remove') setCustomPreviewTexts(customPreviewTexts.filter((t) => t !== previewText))
+  }
   // Apresentação só na primeira abertura (a chave fica nas configurações do banco).
   const [showOnboarding, setShowOnboarding] = useState(false)
   useEffect(() => {
@@ -66,6 +74,11 @@ export function Layout() {
         e.preventDefault()
         const q = useStore.getState().searchQuery
         navigate(`/online?tab=all&q=${encodeURIComponent(q)}`)
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 't') {
+        // Ctrl+T: editar o texto de prévia de todas as fontes.
+        e.preventDefault()
+        previewRef.current?.focus()
+        previewRef.current?.select()
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         if (location.pathname !== '/') navigate('/')
@@ -192,16 +205,30 @@ export function Layout() {
               className="app-preview-text"
               value={previewText}
               onChange={(e) => setPreviewText(e.target.value)}
-              placeholder="Texto de prévia"
-              aria-label="Texto de prévia"
+              ref={previewRef}
+              placeholder="Texto de prévia (vazio = nome da fonte)"
+              aria-label="Texto de prévia para todas as fontes (Ctrl+T)"
+              title="Vale para todas as fontes. Ctrl+T para editar."
             />
             <select
-              aria-label="Predefinições de texto"
+              aria-label="Textos de prévia salvos"
               value=""
-              onChange={(e) => e.target.value && setPreviewText(e.target.value)}
+              onChange={(e) => onPresetChoice(e.target.value)}
             >
               <option value="">Aa ▾</option>
-              {PREVIEW_PRESETS.map((p) => <option key={p.label} value={p.text}>{p.label}</option>)}
+              <optgroup label="Prontos">
+                {PREVIEW_PRESETS.map((p) => <option key={p.label} value={`t:${p.text}`}>{p.label}</option>)}
+                <option value="t:">Nome da fonte</option>
+              </optgroup>
+              {customPreviewTexts.length > 0 && (
+                <optgroup label="Meus textos">
+                  {customPreviewTexts.map((t) => <option key={t} value={`t:${t}`}>{t.length > 40 ? `${t.slice(0, 40)}…` : t}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="Ações">
+                {previewText.trim() && !customPreviewTexts.includes(previewText) && <option value="save">Salvar este texto</option>}
+                {customPreviewTexts.includes(previewText) && <option value="remove">Remover este texto dos salvos</option>}
+              </optgroup>
             </select>
             <label className="app-size">
               <span>{previewSize}pt</span>

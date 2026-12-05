@@ -109,6 +109,9 @@ impl Database {
             conn.execute_batch(include_str!("../migrations/schema.sql"))
                 .context("Falha ao executar migrações")?;
             // Colunas acrescentadas após a primeira versão: ignorar se já existirem.
+            // Melhorias pós-Fase 9: cor das tags e marcação automática.
+            let _ = conn.execute("ALTER TABLE tags ADD COLUMN color TEXT", []);
+            let _ = conn.execute("ALTER TABLE face_tags ADD COLUMN auto INTEGER NOT NULL DEFAULT 0", []);
             for column in ["variant TEXT", "file_path TEXT", "result TEXT", "license_hint TEXT", "official_url TEXT"] {
                 let _ = conn.execute(&format!("ALTER TABLE import_audit ADD COLUMN {column}"), []);
             }
@@ -232,6 +235,12 @@ pub struct CollectionWithFaces {
 pub struct Tag {
     pub id: i64,
     pub name: String,
+    /// Cor em hex (#rrggbb) ou None para a cor padrão.
+    pub color: Option<String>,
+    /// Quantas faces têm a tag.
+    pub count: i64,
+    /// Alguma marcação desta tag veio das tags automáticas.
+    pub auto: bool,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -544,8 +553,76 @@ impl Database {
 
     pub async fn list_tags(&self) -> Result<Vec<Tag>> {
         self.with_connection(|conn| {
-            let mut stmt = conn.prepare("SELECT id, name FROM tags ORDER BY name COLLATE NOCASE")?;
-            let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare(
+                "SELECT t.id, t.name, t.color, COUNT(ft.face_id), COALESCE(MAX(ft.auto), 0)
+                 FROM tags t LEFT JOIN face_tags ft ON ft.tag_id = t.id
+                 GROUP BY t.id ORDER BY t.name COLLATE NOCASE")?;
+            let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, count: r.get(3)?, auto: r.get::<_, i64>(4)? != 0 }))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    /// Renomeia; se já existir uma tag com o nome novo, junta as duas.
+    pub async fn rename_tag(&self, tag_id: i64, name: String) -> Result<()> {
+        self.with_transaction(move |tx| {
+            let existing: Option<i64> = tx.query_row("SELECT id FROM tags WHERE name = ? COLLATE NOCASE AND id <> ?", params![name, tag_id], |r| r.get(0)).optional()?;
+            if let Some(other) = existing {
+                tx.execute("INSERT OR IGNORE INTO face_tags (face_id, tag_id, auto) SELECT face_id, ?, auto FROM face_tags WHERE tag_id = ?", params![other, tag_id])?;
+                tx.execute("DELETE FROM tags WHERE id = ?", params![tag_id])?;
+            } else {
+                tx.execute("UPDATE tags SET name = ? WHERE id = ?", params![name, tag_id])?;
+            }
+            Ok(())
+        }).await
+    }
+
+    pub async fn set_tag_color(&self, tag_id: i64, color: Option<String>) -> Result<()> {
+        self.with_connection(move |conn| { conn.execute("UPDATE tags SET color = ? WHERE id = ?", params![color, tag_id])?; Ok(()) }).await
+    }
+
+    /// Aplica tags automáticas: (face, nome da tag). Marcações manuais existentes não mudam.
+    pub async fn apply_auto_tags(&self, pairs: Vec<(i64, String)>) -> Result<usize> {
+        self.with_transaction(move |tx| {
+            let mut ids = std::collections::HashMap::<String, i64>::new();
+            let mut new_tag = tx.prepare("INSERT OR IGNORE INTO tags (name) VALUES (?)")?;
+            let mut get_tag = tx.prepare("SELECT id FROM tags WHERE name = ? COLLATE NOCASE")?;
+            let mut mark = tx.prepare("INSERT OR IGNORE INTO face_tags (face_id, tag_id, auto) VALUES (?, ?, 1)")?;
+            let mut added = 0;
+            for (face_id, name) in pairs {
+                let tag_id = match ids.get(&name) {
+                    Some(id) => *id,
+                    None => {
+                        let existing: Option<i64> = get_tag.query_row(params![name], |r| r.get(0)).optional()?;
+                        let id = match existing { Some(id) => id, None => { new_tag.execute(params![name])?; tx.last_insert_rowid() } };
+                        ids.insert(name.clone(), id);
+                        id
+                    }
+                };
+                added += mark.execute(params![face_id, tag_id])?;
+            }
+            Ok(added)
+        }).await
+    }
+
+    /// Remove só as marcações automáticas (as manuais ficam).
+    pub async fn clear_auto_tags(&self) -> Result<usize> {
+        self.with_transaction(|tx| {
+            let n = tx.execute("DELETE FROM face_tags WHERE auto = 1", [])?;
+            tx.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM face_tags)", [])?;
+            Ok(n)
+        }).await
+    }
+
+    /// Dados para as tags automáticas: (face, índice, classificação, variável, arquivo, pasta raiz).
+    pub async fn auto_tag_sources(&self) -> Result<Vec<(i64, i64, Option<String>, bool, String, String)>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT fa.id, fa.face_index, fa.classification, fa.is_variable, f.path, fo.path
+                 FROM faces fa JOIN files f ON f.id = fa.file_id JOIN folders fo ON fo.id = f.folder_id
+                 WHERE fa.status = 'ok'")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, bool>(3)?, r.get(4)?, r.get(5)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         }).await
     }

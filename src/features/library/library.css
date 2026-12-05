@@ -129,3 +129,34 @@
 .lib-menu { position: fixed; min-width: 200px; padding: 4px; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
 .lib-menu button { text-align: left; border: 0; background: transparent; color: var(--color-fg); font: inherit; font-size: var(--text-sm); padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; }
 .lib-menu button:hover, .lib-menu button:focus-visible { background: var(--color-accent-muted); outline: none; }
+
+/* Cabeçalho de grupo (Agrupar por) */
+.lib-group { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-fg); font-size: var(--text-sm); font-weight: 600; text-align: left; }
+.lib-group:hover { background: var(--color-bg-hover); }
+.lib-group__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-group__count { color: var(--color-fg-muted); font-weight: 400; }
+.lib-card__name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.lib-card__name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Seletor de tags */
+.tagp-backdrop { position: fixed; inset: 0; z-index: 90; background: rgb(0 0 0 / 0.25); display: grid; place-items: start center; padding-top: 12vh; }
+.tagp { width: min(420px, calc(100vw - 32px)); max-height: 70vh; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--color-bg-elevated); border: 1px solid var(--color-border); box-shadow: var(--shadow-lg); }
+.tagp__head { display: flex; align-items: center; gap: 8px; }
+.tagp__search { width: 100%; }
+.tagp__list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 80px; }
+.tagp__item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: var(--text-sm); text-align: left; }
+.tagp__item:hover, .tagp__item:focus-visible { background: var(--color-bg-hover); }
+.tagp__item[data-state="on"] { background: var(--color-bg-selected); }
+.tagp__check { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--color-border-strong); }
+.tagp__item[data-state="on"] .tagp__check, .tagp__item[data-state="some"] .tagp__check { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-fg); }
+.tagp__name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tagp__auto { font-size: 10px; padding: 0 4px; border-radius: 4px; background: var(--color-bg-hover); color: var(--color-fg-muted); }
+.tagp__foot { display: flex; justify-content: flex-end; }
+
+/* Painel "Mais filtros" */
+.lib-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+.lib-panel__row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.lib-panel__label { width: 64px; font-size: var(--text-xs); color: var(--color-fg-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.lib-panel__search { width: 160px; padding: 2px 8px; font-size: var(--text-sm); }
+.lib-panel__more { font-size: var(--text-sm); color: var(--color-accent-text); }
+.lib-panel select { max-width: 420px; padding: 2px 8px; font-size: var(--text-sm); }

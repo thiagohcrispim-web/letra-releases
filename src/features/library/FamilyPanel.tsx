@@ -48,7 +48,7 @@ export function FamilyPanel() {
         <button type="button" className="lib-icon" aria-label="Fechar painel" onClick={() => setPanelFamily(null)}><X size={16} /></button>
       </div>
       <div className="fam-panel__body">
-        <PreviewText faceId={rep.id} text={previewText} size={40} wrap />
+        <PreviewText faceId={rep.id} text={previewText || rep.family} size={40} wrap />
         <div className="row" style={{ marginTop: 8 }}>
           <button type="button" className="lib-icon" style={{ width: 'auto', padding: '0 8px', gap: 6, display: 'inline-flex', alignItems: 'center' }}
             onClick={() => navigate('/preview')}><Eye size={14} /> Testar</button>
@@ -62,7 +62,7 @@ export function FamilyPanel() {
         <section className="fam-panel__section" aria-label="Estilos">
           <h3>{family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}</h3>
           {family.faces.map((face) => (
-            <FaceRow key={face.id} face={face} text={previewText}
+            <FaceRow key={face.id} face={face} text={previewText || face.fullName}
               active={activeFaceIds.has(face.id)} pinned={pinnedFaceIds.has(face.id)} busy={activating.has(face.id)}
               onToggle={() => toggleFaceActivation(face.id)} onPin={() => togglePin(face.id)} />
           ))}

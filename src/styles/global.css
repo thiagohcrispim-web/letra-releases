@@ -172,3 +172,25 @@ img {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Selos de formato (OTF, TTF, Variável…) */
+.fmt-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em; line-height: 1; flex-shrink: 0; border: 1px solid transparent; }
+.fmt-badge--otf { background: #e6effc; color: #1d4f91; }
+.fmt-badge--ttf { background: #e7f4ea; color: #1f6b33; }
+.fmt-badge--web { background: #f1e9fb; color: #5b2d91; }
+.fmt-badge--var { background: var(--color-accent-muted); color: var(--color-accent-text); }
+.fmt-badge--legacy { background: #fbeaea; color: #9b2222; }
+.fmt-badge--neutral { background: var(--color-bg-hover); color: var(--color-fg-muted); }
+[data-theme="dark"] .fmt-badge--otf { background: #1b2a40; color: #9cc1f5; }
+[data-theme="dark"] .fmt-badge--ttf { background: #1a3321; color: #8fd6a0; }
+[data-theme="dark"] .fmt-badge--web { background: #2c2140; color: #c9a8f2; }
+[data-theme="dark"] .fmt-badge--legacy { background: #3d1a1a; color: #f2a0a0; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .fmt-badge--otf { background: #1b2a40; color: #9cc1f5; }
+  :root:not([data-theme="light"]) .fmt-badge--ttf { background: #1a3321; color: #8fd6a0; }
+  :root:not([data-theme="light"]) .fmt-badge--web { background: #2c2140; color: #c9a8f2; }
+  :root:not([data-theme="light"]) .fmt-badge--legacy { background: #3d1a1a; color: #f2a0a0; }
+}
+
+/* Chip de tag com a cor dela */
+.tag-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--tag-color, var(--color-fg-subtle)); }

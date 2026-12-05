@@ -15,3 +15,10 @@
 .coll-row__name:hover, .coll-row__name:focus { border-color: var(--color-border); outline: none; }
 .tag-list { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .tag-list input { font: inherit; font-size: var(--text-sm); color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 3px 8px; width: 140px; }
+
+/* Tags automáticas e gerenciador de tags */
+.autotag-group h3 { font-size: var(--text-sm); margin: 12px 0 6px; }
+.autotag-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; max-height: 320px; overflow-y: auto; }
+.autotag-item { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
+.autotag-item span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tagm-list { max-height: 480px; overflow-y: auto; }

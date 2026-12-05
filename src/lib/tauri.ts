@@ -31,6 +31,11 @@ export function toFileUrl(path: string): string {
 export const COMMANDS = {
   // App
   get_version: 'get_version',
+  rename_tag: 'rename_tag',
+  set_tag_color: 'set_tag_color',
+  auto_tag_preview: 'auto_tag_preview',
+  apply_auto_tags: 'apply_auto_tags',
+  clear_auto_tags: 'clear_auto_tags',
   check_update: 'check_update',
   install_update: 'install_update',
   open_external: 'open_external',

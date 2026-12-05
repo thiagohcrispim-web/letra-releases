@@ -66,7 +66,17 @@ export interface Collection {
 export interface Tag {
   id: number
   name: string
+  /** Cor em hex ou null (cor padrão). */
+  color: string | null
+  /** Quantas faces têm a tag. */
+  count: number
+  /** Alguma marcação veio das tags automáticas. */
+  auto: boolean
 }
+
+export type GroupBy = 'none' | 'classification' | 'format' | 'folder' | 'tag' | 'foundry'
+export type SortBy = 'name' | 'recent' | 'styles' | 'foundry'
+export type GlyphMode = 'filled' | 'all' | 'glyphs'
 
 export interface LibraryFilters {
   classification: string[]
@@ -80,6 +90,12 @@ export interface LibraryFilters {
   weightRange: [number, number]
   widthRange: [number, number]
   italic: boolean | null
+  /** Formatos aceitos (OTF, TTF…); vazio = todos. */
+  formats: string[]
+  /** Tags exigidas (todas); vazio = sem filtro. */
+  tagIds: number[]
+  /** Só fontes dentro desta pasta (caminho). */
+  folder: string | null
 }
 
 /** Coleção inteligente: busca + filtros salvos, avaliados ao vivo. */
@@ -140,6 +156,12 @@ interface AppState {
   /** Apps Adobe abertos na última ativação (dica de reabrir). */
   adobeHint: string[] | null
   viewMode: 'list' | 'grid' | 'poster'
+  groupBy: GroupBy
+  sortBy: SortBy
+  /** Grupos recolhidos na Biblioteca (chave do grupo). */
+  collapsedGroups: string[]
+  /** Textos de prévia salvos pelo usuário. */
+  customPreviewTexts: string[]
   /** Filtro "suporta meu texto": faces com todos os caracteres da prévia (null = desligado). */
   supportsTextIds: Set<number> | null
   /** Faces enviadas para o Conversor (clique direito → Converter para…). */
@@ -191,6 +213,10 @@ interface AppState {
   toggleSidebar: () => void
   setRightPanel: (open: boolean, tab?: AppState['rightPanelTab']) => void
   setViewMode: (mode: AppState['viewMode']) => void
+  setGroupBy: (groupBy: GroupBy) => void
+  setSortBy: (sortBy: SortBy) => void
+  toggleGroup: (key: string) => void
+  setCustomPreviewTexts: (texts: string[]) => void
 
   setFolders: (folders: Folder[]) => void
   addFolder: (folder: Folder) => void
@@ -274,6 +300,9 @@ const defaultFilters: LibraryFilters = {
   weightRange: [100, 900] as [number, number],
   widthRange: [50, 200] as [number, number],
   italic: null as boolean | null,
+  formats: [] as string[],
+  tagIds: [] as number[],
+  folder: null as string | null,
 }
 
 const defaultState: Omit<AppState, keyof AppActions> = {
@@ -296,6 +325,10 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   indexing: null,
   adobeHint: null,
   viewMode: 'list',
+  groupBy: 'none',
+  sortBy: 'name',
+  collapsedGroups: [],
+  customPreviewTexts: [],
   activeFaceIds: new Set(),
   pinnedFaceIds: new Set(),
   activating: new Set(),
@@ -326,6 +359,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
 type AppActionKeys =
   | 'setTheme' | 'toggleSidebar' | 'setRightPanel' | 'setViewMode'
   | 'setFolders' | 'addFolder' | 'removeFolder'
+  | 'setGroupBy' | 'setSortBy' | 'toggleGroup' | 'setCustomPreviewTexts'
   | 'setFamilies' | 'updateFace' | 'removeFace'
   | 'setSearchQuery' | 'setFilters' | 'clearFilters'
   | 'selectFamily' | 'setPanelFamily' | 'setFacesActive' | 'setFavorites'
@@ -353,6 +387,12 @@ export const useStore = create<AppState>()(
     toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
     setRightPanel: (open, tab = 'glyphs') => set({ rightPanelOpen: open, rightPanelTab: tab }),
     setViewMode: (viewMode) => set({ viewMode }),
+    setGroupBy: (groupBy) => set({ groupBy, collapsedGroups: [] }),
+    setSortBy: (sortBy) => set({ sortBy }),
+    toggleGroup: (key) => set((s) => ({
+      collapsedGroups: s.collapsedGroups.includes(key) ? s.collapsedGroups.filter((k) => k !== key) : [...s.collapsedGroups, key],
+    })),
+    setCustomPreviewTexts: (customPreviewTexts) => set({ customPreviewTexts }),
 
     setFolders: (folders) => set({ folders }),
     addFolder: (folder) => set((s) => ({ folders: [...s.folders, folder] })),
@@ -620,3 +660,25 @@ export const usePreview = () =>
     bgColor: s.previewBgColor,
     fgColor: s.previewFgColor,
   }))
+
+// Preferências da Biblioteca guardadas entre aberturas (só interface; nada de dados de fontes).
+const PREFS_KEY = 'letra.prefs.v1'
+const PREF_FIELDS = ['previewText', 'previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
+type Prefs = Partial<Pick<AppState, typeof PREF_FIELDS[number]>>
+
+try {
+  const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Prefs
+  const clean: Prefs = {}
+  for (const k of PREF_FIELDS) if (saved[k] !== undefined) (clean as Record<string, unknown>)[k] = saved[k]
+  useStore.setState(clean)
+} catch { /* preferências corrompidas: usa o padrão */ }
+
+let prefsTimer: ReturnType<typeof setTimeout> | undefined
+useStore.subscribe((s) => {
+  clearTimeout(prefsTimer)
+  prefsTimer = setTimeout(() => {
+    const out: Prefs = {}
+    for (const k of PREF_FIELDS) (out as Record<string, unknown>)[k] = s[k]
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(out)) } catch { /* sem espaço: ignora */ }
+  }, 400)
+})

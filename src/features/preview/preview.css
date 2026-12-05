@@ -23,3 +23,13 @@
 .pv-poster { position: fixed; inset: 0; z-index: var(--z-modal, 100); display: flex; align-items: center; justify-content: center; padding: 6vw; cursor: zoom-out; }
 .pv-poster p { margin: 0; font-size: 12vw; line-height: 1.05; text-align: center; overflow-wrap: anywhere; }
 .pv-empty { color: var(--color-fg-muted); font-size: var(--text-sm); padding: var(--space-6); }
+
+/* Modos do mapa de glifos */
+.pv-glyph-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.pv-seg { display: inline-flex; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.pv-seg button { padding: 4px 10px; font-size: var(--text-sm); color: var(--color-fg-muted); }
+.pv-seg button + button { border-left: 1px solid var(--color-border); }
+.pv-seg button[aria-pressed="true"] { background: var(--color-accent-muted); color: var(--color-accent-text); font-weight: 600; }
+.pv-glyph[data-empty] { background: repeating-linear-gradient(45deg, var(--color-bg), var(--color-bg) 6px, var(--color-bg-hover) 6px, var(--color-bg-hover) 12px); }
+.pv-glyph:disabled { cursor: default; }
+.pv-glyph-svg { width: 40px; height: 34px; color: var(--color-fg); }

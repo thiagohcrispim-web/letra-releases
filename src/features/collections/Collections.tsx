@@ -6,6 +6,7 @@ import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { EmptyState } from '@components/EmptyState'
 import { Layers } from 'lucide-react'
+import { TagManager } from './TagManager'
 import '../pages.css'
 
 /** Gerencia coleções (renomear, cor, ativar, excluir) e coleções inteligentes. */
@@ -106,6 +107,7 @@ export function Collections() {
               </div>
             ))}
           </section>
+          <TagManager />
         </div>
       </div>
     </div>

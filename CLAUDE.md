@@ -104,6 +104,9 @@ npm run lint                                      # 0 erros esperados
   testar, editor paper.js). Pendente: teste real Illustrator → Photoshop.
 - Fase 8 — feita (conversor em lote TTF/OTF/WOFF/WOFF2/SVG com troca real de contornos, subset, kit web,
   menu de contexto na Biblioteca, progresso e cancelar). Pendente: abrir o kit no navegador em uso real.
+- Pós-Fase 9 (antes da alpha): tags em lote (T), tags automáticas por pasta numerada e conteúdo,
+  selos de formato, agrupar/ordenar, painel Mais filtros, textos de prévia salvos (Ctrl+T) e modos do
+  mapa de glifos. Pasta real (41 mil arquivos no Google Drive): indexação de 43 min na 1ª vez.
 - Alpha 0.1.0-alpha.1 gerada (instalador assinado em release/, fora do git).
 - Fase 9 — feita (ícone, apresentação, estados vazios, teclado e contraste, atualização automática,
   benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e

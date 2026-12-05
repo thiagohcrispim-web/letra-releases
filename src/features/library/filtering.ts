@@ -55,7 +55,25 @@ export interface FilterContext {
   favoriteIds: Set<number>
   /** Restringe a uma coleção (ids de faces). */
   onlyFaceIds?: Set<number> | null
+  /** face_id -> ids das tags (para o filtro por tag). */
+  faceTags?: Map<number, number[]>
 }
+
+/** Formato mostrado no selo: Variável tem prioridade; Type 1 junta PFB/PFM. */
+export function displayFormat(face: Pick<FontFace, 'format' | 'isVariable'>): string {
+  const f = face.format.toUpperCase()
+  if (f === 'PFB' || f === 'PFM' || f === 'PFA') return 'Type 1'
+  return f
+}
+
+/** Caminho em formato comparável (barras e maiúsculas do Windows). */
+export const normPath = (p: string) => stripLongPrefix(p).replace(/\//g, '\\').toLowerCase()
+
+/** Tira o prefixo longo do Windows (\\?\G:\...) que os caminhos canônicos dos arquivos têm. */
+export const stripLongPrefix = (p: string) => (p.startsWith('\\\\?\\') ? p.slice(4) : p)
+
+/** Pasta como prefixo comparável, sempre terminando em barra. */
+export const folderPrefix = (p: string) => normPath(p).replace(/\\*$/, '\\')
 
 /** Uma face passa nos filtros de atributo (sem a busca por texto). */
 export function faceMatches(face: FontFace, ctx: FilterContext): boolean {
@@ -70,6 +88,12 @@ export function faceMatches(face: FontFace, ctx: FilterContext): boolean {
   if (f.italic !== null && face.italic !== f.italic) return false
   if (face.weight < f.weightRange[0] || face.weight > f.weightRange[1]) return false
   if (face.width < f.widthRange[0] || face.width > f.widthRange[1]) return false
+  if (f.formats.length && !f.formats.includes(displayFormat(face))) return false
+  if (f.folder && !normPath(face.filePath).startsWith(folderPrefix(f.folder))) return false
+  if (f.tagIds.length) {
+    const tags = ctx.faceTags?.get(face.id)
+    if (!tags || !f.tagIds.every((t) => tags.includes(t))) return false
+  }
   return true
 }
 
@@ -87,7 +111,7 @@ export function filterFamilies(families: FamilyGroup[], ctx: FilterContext): Fam
 
 export function hasActiveFilters(f: LibraryFilters): boolean {
   return f.classification.length > 0 || f.variableOnly || f.activeOnly || f.favoritesOnly || f.ptBrOnly || f.commercialOnly ||
-    f.italic !== null || f.weightRange[0] > 100 || f.weightRange[1] < 900 || f.widthRange[0] > 50 || f.widthRange[1] < 200
+    f.italic !== null || f.formats.length > 0 || f.tagIds.length > 0 || f.folder !== null || f.weightRange[0] > 100 || f.weightRange[1] < 900 || f.widthRange[0] > 50 || f.widthRange[1] < 200
 }
 
 /** Categoria de licença: selo da origem (Google, Fontsource, DaFont) ou texto de licença da própria fonte. */

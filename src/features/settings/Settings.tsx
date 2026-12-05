@@ -5,6 +5,7 @@ import { ONBOARDING_KEY } from '../../app/Onboarding'
 import { Button, Toggle } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { AutoTags } from './AutoTags'
 import '../pages.css'
 
 const THEMES = [
@@ -82,6 +83,8 @@ export function Settings() {
               onChange={(v) => setFlag('show_adobe_warning', v)}
               description="Photoshop e InDesign só enxergam fontes novas depois de reabrir" />
           </section>
+
+          <AutoTags />
 
           <section className="card">
             <h2>Sobre</h2>

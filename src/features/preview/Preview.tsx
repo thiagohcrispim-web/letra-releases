@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Maximize2, X } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FontFace } from '@lib/store'
 import { representativeFace } from '../library/filtering'
 import { useFontDetails, useLoadedFamily } from './useFontDetails'
+import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { hex, type StudioFont } from '../studio/svgGlyph'
 import '../pages.css'
 import './preview.css'
 
@@ -202,41 +204,108 @@ function CompareText({ faceId, text, size }: { faceId: number; text: string; siz
   return <p className="pv-text" style={{ fontFamily: family ? `"${family}"` : undefined, opacity: family ? 1 : 0, fontSize: size, lineHeight: 1.2 }}>{text || 'Aa'}</p>
 }
 
-/** Todos os caracteres da fonte, virtualizado. Clicar copia o caractere. */
+type GlyphMode = 'filled' | 'all' | 'glyphs'
+const GLYPH_MODES: Array<{ value: GlyphMode; label: string; title: string }> = [
+  { value: 'filled', label: 'Com conteúdo', title: 'Só caracteres que têm desenho' },
+  { value: 'all', label: 'Todos os caracteres', title: 'Inclui caracteres mapeados sem desenho (aparecem vazios)' },
+  { value: 'glyphs', label: 'Todos os glifos', title: 'Todos os desenhos da fonte, inclusive ligaduras e alternativos sem código' },
+]
+
+interface MapCell { key: string; label: string; code: string; cp: number | null; empty: boolean; path?: string; advance?: number }
+
+/** Mapa de glifos virtualizado, com três modos. Clicar copia o caractere. */
 function GlyphMap({ face }: { face: FontFace }) {
   const { details, error } = useFontDetails(face.id)
   const family = useLoadedFamily(face.id)
   const [copied, setCopied] = useState<string | null>(null)
+  const [mode, setMode] = useState<GlyphMode>('filled')
+  const [dump, setDump] = useState<{ faceId: number; font: StudioFont } | null>(null)
+  const [dumpError, setDumpError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const cols = 12
-  const codepoints = details?.codepoints ?? []
-  const rows = Math.ceil(codepoints.length / cols)
+
+  // Os contornos vêm do fontTools (OTF e TTF); só servem para achar vazios e desenhar glifos sem código.
+  useEffect(() => {
+    let alive = true
+    setDumpError(null)
+    invokeSafe<StudioFont>(COMMANDS.studio_glyphs, { faceId: face.id })
+      .then((font) => { if (alive) setDump({ faceId: face.id, font }) })
+      .catch((e) => { if (alive) setDumpError(String(e)) })
+    return () => { alive = false }
+  }, [face.id])
+  const font = dump?.faceId === face.id ? dump.font : null
+
+  const cells = useMemo<MapCell[]>(() => {
+    const codepoints = details?.codepoints ?? []
+    if (mode === 'glyphs') {
+      return (font?.glyphs ?? []).map((g, i) => ({
+        key: `g${i}`, label: g.unicode != null ? String.fromCodePoint(g.unicode) : g.name, code: g.unicode != null ? hex(g.unicode) : `#${i}`,
+        cp: g.unicode ?? null, empty: !g.path, path: g.path, advance: g.advance,
+      }))
+    }
+    const emptyByCp = new Map<number, boolean>()
+    for (const g of font?.glyphs ?? []) if (g.unicode != null) emptyByCp.set(g.unicode, !g.path)
+    const list = codepoints.map((cp) => ({ key: `u${cp}`, label: String.fromCodePoint(cp), code: hex(cp), cp, empty: emptyByCp.get(cp) ?? false }))
+    return mode === 'filled' ? list.filter((c) => !c.empty) : list
+  }, [details, font, mode])
+
+  const emptyCount = useMemo(() => (font?.glyphs ?? []).filter((g) => g.unicode != null && !g.path).length, [font])
+  const rows = Math.ceil(cells.length / cols)
   const virtual = useVirtualizer({ count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => 73, overscan: 6 })
 
-  const copy = (cp: number) => {
-    const ch = String.fromCodePoint(cp)
+  const copy = (cell: MapCell) => {
+    if (cell.cp == null) return
+    const ch = String.fromCodePoint(cell.cp)
     navigator.clipboard.writeText(ch).then(() => { setCopied(ch); window.setTimeout(() => setCopied(null), 1200) }).catch(console.error)
   }
 
   if (error) return <p className="pv-empty">Não foi possível ler os glifos: {error}</p>
   if (!details) return <p className="pv-empty">Lendo glifos…</p>
+  const loadingDump = !font && !dumpError
   return (
     <div className="pv-stage" ref={scrollRef}>
-      <p className="muted" style={{ marginBottom: 12 }} aria-live="polite">
-        {codepoints.length.toLocaleString('pt-BR')} caracteres · {copied ? `“${copied}” copiado` : 'clique para copiar'}
-      </p>
+      <div className="pv-glyph-bar">
+        <div className="pv-seg" role="group" aria-label="Quais glifos mostrar">
+          {GLYPH_MODES.map((m) => (
+            <button key={m.value} type="button" aria-pressed={mode === m.value} title={m.title} onClick={() => setMode(m.value)}>{m.label}</button>
+          ))}
+        </div>
+        <span className="muted" aria-live="polite">
+          {mode === 'glyphs' && loadingDump ? 'Lendo os desenhos…' : `${cells.length.toLocaleString('pt-BR')} ${mode === 'glyphs' ? 'glifos' : 'caracteres'}`}
+          {font && mode !== 'glyphs' && ` · ${emptyCount.toLocaleString('pt-BR')} sem desenho`}
+          {loadingDump && mode === 'filled' && ' · verificando vazios…'}
+          {' · '}{copied ? `“${copied}” copiado` : 'clique para copiar'}
+        </span>
+      </div>
+      {dumpError && mode === 'glyphs' && <p className="pv-empty">Não foi possível ler os desenhos desta fonte: {dumpError}</p>}
       <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
         {virtual.getVirtualItems().map((row) => (
           <div key={row.index} className="pv-glyphs" style={{ position: 'absolute', top: row.start, left: 0, right: 0, gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-            {codepoints.slice(row.index * cols, row.index * cols + cols).map((cp) => (
-              <button key={cp} type="button" className="pv-glyph" title={`U+${cp.toString(16).toUpperCase().padStart(4, '0')}`} onClick={() => copy(cp)}>
-                <span style={{ fontFamily: family ? `"${family}"` : undefined }}>{String.fromCodePoint(cp)}</span>
-                <span>{cp.toString(16).toUpperCase().padStart(4, '0')}</span>
+            {cells.slice(row.index * cols, row.index * cols + cols).map((cell) => (
+              <button key={cell.key} type="button" className="pv-glyph" data-empty={cell.empty || undefined}
+                title={`${cell.cp != null ? `U+${cell.code}` : cell.label}${cell.empty ? ' · sem desenho' : ''}`}
+                onClick={() => copy(cell)} disabled={cell.cp == null}>
+                {mode === 'glyphs' && font
+                  ? <GlyphSvg path={cell.path ?? ''} advance={cell.advance ?? font.unitsPerEm} font={font} />
+                  : <span style={{ fontFamily: family ? `"${family}"` : undefined }}>{cell.empty ? '' : cell.label}</span>}
+                <span>{cell.cp != null ? cell.code : cell.label}</span>
               </button>
             ))}
           </div>
         ))}
       </div>
     </div>
+  )
+}
+
+/** Desenha um glifo pelo contorno (serve para glifos sem código de caractere). */
+function GlyphSvg({ path, advance, font }: { path: string; advance: number; font: StudioFont }) {
+  const top = font.ascender
+  const height = font.ascender - font.descender
+  const width = Math.max(advance, height * 0.3)
+  return (
+    <svg className="pv-glyph-svg" viewBox={`0 ${-top} ${width} ${height}`} aria-hidden="true">
+      {path && <path d={path} transform="scale(1,-1)" fill="currentColor" />}
+    </svg>
   )
 }
