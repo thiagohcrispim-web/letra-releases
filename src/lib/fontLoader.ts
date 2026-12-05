@@ -19,8 +19,10 @@ export function loadFace(faceId: number): Promise<string | null> {
   }
   const name = cssFamily(faceId)
   let fontFace: FontFace | null = null
-  const ready = invoke<ArrayBuffer>('read_face_bytes', { faceId })
-    .then(async (bytes) => {
+  const ready = invoke<ArrayBuffer | number[]>('read_face_bytes', { faceId })
+    .then(async (raw) => {
+      // Pelo canal binário chega ArrayBuffer; no canal de reserva, lista de números.
+      const bytes = raw instanceof ArrayBuffer ? raw : new Uint8Array(raw)
       fontFace = new FontFace(name, bytes, { display: 'swap' })
       await fontFace.load()
       document.fonts.add(fontFace)

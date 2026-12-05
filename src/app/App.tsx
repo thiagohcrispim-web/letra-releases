@@ -15,7 +15,10 @@ import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { groupIndexedFaces, type IndexedFace } from '@lib/library'
 import type { Folder } from '@lib/store'
 
+// Carregamentos podem se sobrepor (fim da indexação + ativação): só o mais recente vale.
+let loadSeq = 0
 async function loadLibrary() {
+  const seq = ++loadSeq
   const [rows, folders, entries] = await Promise.all([
     invokeSafe<IndexedFace[]>(COMMANDS.list_library_faces),
     invokeSafe<Folder[]>(COMMANDS.list_folders),
@@ -23,6 +26,7 @@ async function loadLibrary() {
     useStore.getState().refreshCollections(),
     useStore.getState().refreshTags(),
   ])
+  if (seq !== loadSeq) return
   const active = new Set(entries.filter((entry) => entry.active).map((entry) => entry.face_id))
   const grouped = groupIndexedFaces(rows, active)
   useStore.setState({ folders, families: grouped.families, favoriteFaceIds: grouped.favorites,
