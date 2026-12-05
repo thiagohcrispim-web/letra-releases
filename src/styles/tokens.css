@@ -75,6 +75,10 @@
   --transition-fast: 120ms ease;
   --transition-normal: 180ms ease;
   --transition-slow: 240ms ease;
+  /* Molas (estilo Apple): saída rápida, chegada suave, um leve passar do ponto. */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: linear(0, 0.18 6%, 0.6 16%, 0.92 28%, 1.04 40%, 1.02 52%, 1 100%);
+  --dur-spring: 420ms;
 
   /* === Z-index === */
   --z-dropdown: 100;

@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { loadFace } from '@lib/fontLoader'
 import { useStore } from '@lib/store'
+import { markHintSeen } from '@lib/hints'
 
 interface PreviewTextProps {
   faceId: number
@@ -70,6 +71,7 @@ function EditablePreview({ style }: { style: CSSProperties }) {
       className="lib-pv"
       value={previewText}
       placeholder={dailyPhrase}
+      onFocus={() => markHintSeen('preview-edit')}
       onChange={(e) => setPreviewText(e.target.value)}
       onBlur={(e) => { if (!e.target.value.trim()) setPreviewText('') }}
       onClick={(e) => e.stopPropagation()}

@@ -1,0 +1,38 @@
+/*
+ * Movimento da interface (redesign etapa 5).
+ * Só transform e opacity, para não custar layout. Tudo some com "reduzir movimento"
+ * (regra global em global.css).
+ */
+
+/* Menu de contexto: nasce do ponto do clique. */
+.lib-menu { transform-origin: top left; animation: m-pop 180ms var(--ease-out); }
+@keyframes m-pop { from { opacity: 0; transform: scale(0.94); } }
+
+/* Painel da fonte entra pela direita. */
+.app-panel { animation: m-from-right var(--dur-spring) var(--ease-spring); }
+@keyframes m-from-right { from { opacity: 0; transform: translateX(24px); } }
+
+/* Barra de seleção sobe com mola. */
+.lib-selbar { animation: lib-selbar-in var(--dur-spring) var(--ease-spring); }
+
+/* Sanfona da lateral: o grupo que abre desce um pouco. */
+.side-group { animation: m-drop 260ms var(--ease-out); }
+@keyframes m-drop { from { opacity: 0; transform: translateY(-6px); } }
+.side-chev { transition: transform 260ms var(--ease-spring); }
+
+/* Toque: botões afundam de leve ao clicar. */
+.side-item, .side-head, .fr-btn, .lib-selbar button, .health-badge, .lib-online, .sv-back { transition-property: background, color, transform; }
+.side-item:active, .side-head:active, .lib-selbar button:active, .health-badge:active, .lib-online:active, .sv-back:active { transform: scale(0.97); }
+
+/* Interruptor e bolinha das coleções com mola. */
+.act-switch::after { transition: transform 300ms var(--ease-spring); }
+.side-dot { transition: background 200ms ease, box-shadow 200ms ease, transform 300ms var(--ease-spring); }
+.side-dot-btn:active .side-dot { transform: scale(1.5); }
+
+/* Folha do conversor e vista do Studio. */
+.cv-sheet { animation: cv-up var(--dur-spring) var(--ease-spring); }
+.sv { animation: m-fade 220ms var(--ease-out); }
+@keyframes m-fade { from { opacity: 0; } }
+
+/* Faixa "Também online" e dicas aparecem suavemente. */
+.lib-online, .hint { animation: m-drop 260ms var(--ease-out); }

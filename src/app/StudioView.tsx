@@ -21,7 +21,6 @@ export function StudioView() {
     <div className="sv">
       <header className="sv-bar">
         <button type="button" className="sv-back" onClick={back}><ChevronLeft size={18} aria-hidden="true" /> Voltar</button>
-        <span className="sv-title">Studio</span>
       </header>
       <main className="sv-body"><Studio /></main>
     </div>

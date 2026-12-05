@@ -218,3 +218,10 @@
 /* Selo de aviso de saúde (duplicada, conflito…): leva aos avisos. */
 .health-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--color-warning) 18%, transparent); color: var(--color-warning); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .health-badge:hover { background: color-mix(in srgb, var(--color-warning) 30%, transparent); }
+
+/* Dica pontual no topo da lista. */
+.hint { display: flex; align-items: center; gap: 10px; margin: 8px 24px 0; padding: 10px 10px 10px 16px; border-radius: 12px; background: var(--color-accent-muted); color: var(--color-fg); font-size: var(--text-sm); }
+.hint svg { color: var(--color-accent-text); flex: none; }
+.hint span { flex: 1; }
+.hint button { border: 0; border-radius: 14px; height: 28px; padding: 0 12px; background: var(--color-bg-elevated); color: var(--color-fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.hint button:hover { background: var(--color-bg-hover); }

@@ -116,7 +116,8 @@ npm run lint                                      # 0 erros esperados
   etapa 0 (primeira abertura em tela cheia) e etapa 1 (lateral preta em sanfona, prévia editável,
   filtros na busca, painel com abas, barra de seleção) feitas. Etapas 2 (menu de contexto completo,
   "Também online" na busca), 3 (Saúde virou Avisos + selos na lista) e 4 (Studio em tela própria com
-  Voltar, Conversor como folha) feitas. Próxima: 5 (polimento). Falta testar 2–4 no app real.
+  Voltar, Conversor como folha) e 5 (molas em src/styles/motion.css, dicas pontuais em
+  src/lib/hints.ts) feitas. Falta testar 2–5 no app real.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

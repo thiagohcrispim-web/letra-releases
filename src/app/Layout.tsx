@@ -1,3 +1,4 @@
+import { markHintSeen } from '@lib/hints'
 import { ConverterSheet } from '@features/converter/ConverterSheet'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -282,6 +283,7 @@ function CollectionItem({ collection: c }: { collection: Collection }) {
   const onDrop = async (e: DragEvent) => {
     e.preventDefault()
     setDrop(false)
+    markHintSeen('collections-drag')
     const raw = e.dataTransfer.getData('application/x-letra-faces')
     if (!raw) return
     const ids = JSON.parse(raw) as number[]

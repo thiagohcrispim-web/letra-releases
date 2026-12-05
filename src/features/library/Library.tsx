@@ -17,6 +17,8 @@ import { SearchX } from 'lucide-react'
 import { useFocusTrap } from '@lib/useFocusTrap'
 import { effectivePreviewText } from '@lib/phrases'
 import { AlsoOnline } from './AlsoOnline'
+import { Hint } from '@components/Hint'
+import { markHintSeen } from '@lib/hints'
 import { HEALTH_LABEL } from '@lib/health'
 import './library.css'
 
@@ -143,6 +145,7 @@ export function Library() {
     e.preventDefault()
     const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
     setMenu({ x: e.clientX, y: e.clientY, ids })
+    markHintSeen('context-menu')
   }
   const openInStudio = (ids: number[]) => {
     const family = filtered.find((f) => f.faces.some((face) => ids.includes(face.id)))
@@ -269,6 +272,7 @@ export function Library() {
           </div>
         </div>
       )}
+      {families.length > 0 && <Hint />}
       {searchQuery.trim().length >= 2 && <AlsoOnline query={searchQuery} />}
       {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
       {filtersOpen && <FilterChips resultCount={filtered.length} />}
