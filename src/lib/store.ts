@@ -171,6 +171,10 @@ interface AppState {
   supportsTextIds: Set<number> | null
   /** Faces enviadas para o Conversor (clique direito → Converter para…). */
   converterFaceIds: number[]
+  /** Conversor aberto como folha sobre a biblioteca. */
+  converterOpen: boolean
+  /** Avisos de saúde por caminho de arquivo (selos na lista). */
+  healthIssues: Record<string, 'duplicate' | 'conflict' | 'corrupt' | 'missing'>
 
   // Activation
   activeFaceIds: Set<number>
@@ -334,6 +338,8 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   faceTags: new Map(),
   supportsTextIds: null,
   converterFaceIds: [],
+  converterOpen: false,
+  healthIssues: {},
   indexing: null,
   adobeHint: null,
   viewMode: 'list',

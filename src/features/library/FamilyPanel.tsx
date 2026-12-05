@@ -155,7 +155,7 @@ export function FamilyPanel() {
             <div ref={menuRef} className="lib-menu fam-more__menu" role="menu" aria-label="Mais ações da família">
               <button type="button" role="menuitem" onClick={() => go('/preview?tab=compare', () => useStore.getState().toggleCompare(rep.id))}><Columns size={14} /> Comparar</button>
               <button type="button" role="menuitem" onClick={() => go('/studio')}><PenTool size={14} /> Abrir no Studio</button>
-              <button type="button" role="menuitem" onClick={() => go('/converter', () => useStore.setState({ converterFaceIds: ids }))}><RefreshCw size={14} /> Converter…</button>
+              <button type="button" role="menuitem" onClick={() => { useStore.setState({ converterFaceIds: ids, converterOpen: true }); setMenu(false) }}><RefreshCw size={14} /> Converter…</button>
               <button type="button" role="menuitem" onClick={() => { setMenu(false); invokeSafe(COMMANDS.show_face_in_folder, { faceId: rep.id }).catch(console.error) }}><FolderOpen size={14} /> Mostrar na pasta</button>
             </div>
           )}

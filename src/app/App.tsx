@@ -8,13 +8,13 @@ import { Collections } from '@features/collections/Collections'
 import { Activation } from '@features/activation/Activation'
 import { Health } from '@features/health/Health'
 import { Online } from '@features/online/Online'
-import { Studio } from '@features/studio/Studio'
-import { Converter } from '@features/converter/Converter'
+import { StudioView } from './StudioView'
 import { Settings } from '@features/settings/Settings'
 import { useStore, type IndexingStatus } from '@lib/store'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { groupIndexedFaces, type IndexedFace } from '@lib/library'
 import type { Folder } from '@lib/store'
+import { refreshHealthIssues } from '@lib/health'
 
 // Carregamentos podem se sobrepor (fim da indexação + ativação): só o mais recente vale.
 let loadSeq = 0
@@ -28,6 +28,7 @@ async function loadLibrary() {
     useStore.getState().refreshTags(),
   ])
   if (seq !== loadSeq) return
+  refreshHealthIssues()
   const active = new Set(entries.filter((entry) => entry.active).map((entry) => entry.face_id))
   const grouped = groupIndexedFaces(rows, active)
   useStore.setState({ folders, families: grouped.families, favoriteFaceIds: grouped.favorites,
@@ -93,14 +94,20 @@ function AppRoutes() {
           <Route path="activation" element={<Activation />} />
           <Route path="health" element={<Health />} />
           <Route path="online" element={<Online />} />
-          <Route path="studio" element={<Studio />} />
-          <Route path="converter" element={<Converter />} />
+          <Route path="converter" element={<OpenConverter />} />
           <Route path="settings" element={<Settings />} />
         </Route>
+        <Route path="/studio" element={<StudioView />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )
+}
+
+/** Endereço antigo /converter: abre a folha sobre a biblioteca. */
+function OpenConverter() {
+  useEffect(() => { useStore.setState({ converterOpen: true }) }, [])
+  return <Navigate to="/" replace />
 }
 
 export function App() {

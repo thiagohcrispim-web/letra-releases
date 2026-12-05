@@ -29,7 +29,7 @@ const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} M
 const base = (p: string) => p.split(/[\\/]/).pop() ?? p
 
 /** Conversor: TTF · OTF · WOFF · WOFF2 · SVG, em lote, com kit web e subset. Nunca sobrescreve nada. */
-export function Converter() {
+export function Converter({ onClose }: { onClose?: () => void } = {}) {
   const families = useStore((s) => s.families)
   const collections = useStore((s) => s.collections)
   const ids = useStore((s) => s.converterFaceIds)
@@ -91,7 +91,7 @@ export function Converter() {
 
   return (
     <div className="page">
-      <div className="page__head"><h1>Conversor</h1></div>
+      <div className="page__head"><h1>Conversor</h1>{onClose && <Button variant="ghost" size="sm" style={{ marginLeft: 'auto' }} aria-label="Fechar o conversor" onClick={onClose}><X size={16} /></Button>}</div>
       <div className="page__body">
         <div className="page__inner">
           <section className={`card cv-drop${dropping ? ' cv-drop--on' : ''}`}

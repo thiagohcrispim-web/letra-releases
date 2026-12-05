@@ -1,0 +1,8 @@
+/* Studio em tela cheia, com barra de Voltar no lugar da lateral. */
+.sv { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-fg); }
+.sv-bar { height: 48px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: var(--side-bg); color: var(--side-fg, #fff); }
+.sv-back { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px 0 6px; border: 0; border-radius: 16px; background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.sv-back:hover { background: rgba(255, 255, 255, 0.1); }
+.sv-back:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.sv-title { font-size: 14px; font-weight: 600; }
+.sv-body { flex: 1; min-height: 0; }

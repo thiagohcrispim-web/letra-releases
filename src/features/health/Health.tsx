@@ -4,6 +4,7 @@ import { Button } from '@components'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { EmptyState } from '@components/EmptyState'
 import { HeartPulse } from 'lucide-react'
+import { refreshHealthIssues } from '@lib/health'
 import '../pages.css'
 
 interface Group<T> { key: string; items: T[] }
@@ -34,14 +35,14 @@ export function Health() {
     return () => stop?.()
   }, [refresh])
 
-  const act = (cmd: string, args: Record<string, unknown>) => invokeSafe(cmd, args).then(refresh).catch((e) => setError(String(e)))
+  const act = (cmd: string, args: Record<string, unknown>) => invokeSafe(cmd, args).then(() => { refresh(); refreshHealthIssues() }).catch((e) => setError(String(e)))
   const total = data ? data.duplicates.length + data.conflicts.length + data.corrupt.length + data.missing.length : 0
 
   return (
     <div className="page">
       <div className="page__head">
-        <h1>Saúde da biblioteca</h1>
-        <span className="muted">{data ? (total ? `${total} ${total === 1 ? 'problema' : 'problemas'}` : 'Tudo certo') : 'Verificando…'}</span>
+        <h1>Avisos</h1>
+        <span className="muted">{data ? (total ? `${total} ${total === 1 ? 'aviso' : 'avisos'}` : 'Tudo certo') : 'Verificando…'}</span>
         <span style={{ marginLeft: 'auto' }} />
         <Button variant="outline" size="sm" onClick={async () => {
           const path = await invokeSafe<string | null>(COMMANDS.save_file_dialog, { defaultName: 'letra-saude.json', filters: [['JSON', ['json']]] })
@@ -54,13 +55,13 @@ export function Health() {
           <p className="muted">O Letra só aponta os problemas. Nenhum arquivo é apagado ou movido: resolva no Explorador e a biblioteca se atualiza sozinha.</p>
 
           {data && total === 0 && (
-            <EmptyState icon={<HeartPulse size={24} />} title="Biblioteca saudável">
+            <EmptyState icon={<HeartPulse size={24} />} title="Nenhum aviso">
               Nenhuma fonte duplicada, em conflito, corrompida ou faltando.
             </EmptyState>
           )}
 
-          <section className="card">
-            <h2>Duplicadas ({data?.duplicates.length ?? 0})</h2>
+          {!!data?.duplicates.length && <section className="card">
+            <h2>Cópias duplicadas ({data?.duplicates.length ?? 0})</h2>
             <p className="muted">Arquivos idênticos em lugares diferentes. A cópia mais nova aparece primeiro; "Ignorar" esconde uma cópia da biblioteca.</p>
             {data?.duplicates.map((g) => (
               <div key={g.key} className="card" style={{ background: 'var(--color-bg)' }}>
@@ -71,10 +72,10 @@ export function Health() {
                 ))}
               </div>
             ))}
-          </section>
+          </section>}
 
-          <section className="card">
-            <h2>Conflitos ({data?.conflicts.length ?? 0})</h2>
+          {!!data?.conflicts.length && <section className="card">
+            <h2>Nomes em conflito ({data?.conflicts.length ?? 0})</h2>
             <p className="muted">Mesmo nome PostScript com arquivos diferentes. Ativar os dois faz o InDesign trocar uma pela outra sem avisar.</p>
             {data?.conflicts.map((g) => (
               <div key={g.key} className="card" style={{ background: 'var(--color-bg)' }}>
@@ -82,19 +83,19 @@ export function Health() {
                 {g.items.map((f) => <FileRow key={f.faceId} path={f.path} meta={`Versão ${f.version || '—'} · ${date(f.mtime)}`} />)}
               </div>
             ))}
-          </section>
+          </section>}
 
-          <section className="card">
-            <h2>Corrompidas ({data?.corrupt.length ?? 0})</h2>
+          {!!data?.corrupt.length && <section className="card">
+            <h2>Com erro de leitura ({data?.corrupt.length ?? 0})</h2>
             {data?.corrupt.map((f) => (
               <FileRow key={f.fileId} path={f.path} meta={f.error || 'Erro desconhecido'}>
                 <Button variant="ghost" size="sm" onClick={() => act(COMMANDS.ignore_duplicate_file, { fileId: f.fileId })}>Ignorar</Button>
               </FileRow>
             ))}
-          </section>
+          </section>}
 
-          <section className="card">
-            <h2>Faltando ({data?.missing.length ?? 0})</h2>
+          {!!data?.missing.length && <section className="card">
+            <h2>Arquivos que sumiram ({data?.missing.length ?? 0})</h2>
             <p className="muted">O arquivo sumiu do disco. Se voltar para o mesmo lugar, a fonte volta sozinha.</p>
             {data?.missing.map((f) => (
               <div key={f.faceId} className="coll-row">
@@ -110,7 +111,7 @@ export function Health() {
                 )}
               </div>
             ))}
-          </section>
+          </section>}
 
           {!!data?.ignored.length && (
             <section className="card">

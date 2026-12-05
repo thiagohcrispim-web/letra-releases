@@ -16,6 +16,8 @@ import { WindowsBadge } from './WindowsBadge'
 import { SearchX } from 'lucide-react'
 import { useFocusTrap } from '@lib/useFocusTrap'
 import { effectivePreviewText } from '@lib/phrases'
+import { AlsoOnline } from './AlsoOnline'
+import { HEALTH_LABEL } from '@lib/health'
 import './library.css'
 
 const CARD_MIN = 220
@@ -156,13 +158,12 @@ export function Library() {
     navigate('/preview?tab=compare')
   }
   const sendToConverter = (ids: number[]) => {
-    useStore.setState({ converterFaceIds: ids })
+    useStore.setState({ converterFaceIds: ids, converterOpen: true })
     setMenu(null)
-    navigate('/converter')
   }
 
-  const addToCollection = async (collectionId: number) => {
-    const ids = selectedFaceIds()
+  const addToCollection = (collectionId: number) => addIdsToCollection(selectedFaceIds(), collectionId)
+  const addIdsToCollection = async (ids: number[], collectionId: number) => {
     await Promise.all(ids.map((faceId) => invokeSafe(COMMANDS.add_face_to_collection, { collectionId, faceId })))
     await useStore.getState().refreshCollections()
   }
@@ -239,6 +240,20 @@ export function Library() {
             }}>
             <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
             <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
+            <button type="button" role="menuitem" onClick={() => {
+              const all = menu.ids.every((id) => useStore.getState().pinnedFaceIds.has(id))
+              menu.ids.filter((id) => useStore.getState().pinnedFaceIds.has(id) === all).forEach((id) => useStore.getState().togglePin(id).catch(console.error))
+              setMenu(null)
+            }}><Pin size={14} aria-hidden="true" /> {menu.ids.every((id) => useStore.getState().pinnedFaceIds.has(id)) ? 'Desafixar' : 'Fixar (volta ativa ao abrir)'}</button>
+            <button type="button" role="menuitem" onClick={() => {
+              setFavorites(menu.ids, !menu.ids.every((id) => favoriteFaceIds.has(id))).catch(console.error); setMenu(null)
+            }}><Star size={14} aria-hidden="true" /> {menu.ids.every((id) => favoriteFaceIds.has(id)) ? 'Tirar dos favoritos' : 'Favoritar'}</button>
+            {collections.length > 0 && <span className="lib-menu__sep" aria-hidden="true" />}
+            {collections.slice(0, 8).map((c) => (
+              <button key={c.id} type="button" role="menuitem" onClick={() => { addIdsToCollection(menu.ids, c.id).catch(console.error); setMenu(null) }}>
+                <FolderPlus size={14} aria-hidden="true" /> Adicionar a “{c.name}”
+              </button>
+            ))}
             <span className="lib-menu__sep" aria-hidden="true" />
             <button type="button" role="menuitem" onClick={() => compareFamilies(menu.ids)}><Columns size={14} aria-hidden="true" /> Comparar</button>
             <button type="button" role="menuitem" onClick={() => { setTagIds(menu.ids); setMenu(null) }}>
@@ -254,6 +269,7 @@ export function Library() {
           </div>
         </div>
       )}
+      {searchQuery.trim().length >= 2 && <AlsoOnline query={searchQuery} />}
       {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
       {filtersOpen && <FilterChips resultCount={filtered.length} />}
 
@@ -399,8 +415,17 @@ function ActivationSwitch({ family }: { family: FamilyGroup }) {
 /** Selos de formato da família (OTF, TTF, Variável…), cada um com sua cor. */
 function FamilyBadges({ family }: { family: FamilyGroup }) {
   const formats = [...new Set(family.faces.map(displayFormat))]
+  const issues = useStore((s) => s.healthIssues)
+  const navigate = useNavigate()
+  const issue = family.faces.map((f) => issues[f.filePath]).find(Boolean)
   return (
     <>
+      {issue && (
+        <button type="button" className="health-badge" title={`${HEALTH_LABEL[issue].title}. Clique para ver os avisos.`}
+          onClick={(e) => { e.stopPropagation(); navigate('/health') }}>
+          {HEALTH_LABEL[issue].label}
+        </button>
+      )}
       {family.hasVariable && <FormatBadge format="Variável" />}
       {formats.map((fmt) => <FormatBadge key={fmt} format={fmt} />)}
     </>

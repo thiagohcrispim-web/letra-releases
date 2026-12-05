@@ -6,28 +6,15 @@ import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { loadRemoteFont } from './remoteFont'
+import { norm, getCatalog, filterCatalog, type CatalogItem, type Source } from '@lib/catalog'
 import '../pages.css'
 import '../preview/preview.css'
 import './online.css'
 
-type Source = 'google' | 'fontsource'
 type Tab = 'all' | Source | 'dafont'
-interface CatalogItem { id: string; family: string; category: string; variants: string[]; previewUrl: string | null }
 
 const LABEL: Record<Tab, string> = { all: 'Em todo lugar', google: 'Google Fonts', fontsource: 'Fontsource', dafont: 'DaFont' }
 const CATEGORY: Record<string, string> = { 'sans-serif': 'Sans', serif: 'Serif', display: 'Display', handwriting: 'Script', monospace: 'Mono' }
-const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-
-// Catálogos ficam na memória durante a sessão (o núcleo já guarda em disco por 7 dias).
-const catalogs: Partial<Record<Source, Promise<CatalogItem[]>>> = {}
-function getCatalog(source: Source, refresh = false) {
-  if (refresh || !catalogs[source]) {
-    catalogs[source] = invokeSafe<CatalogItem[]>(COMMANDS.online_catalog, { source, refresh })
-    catalogs[source]!.catch(() => { delete catalogs[source] })
-  }
-  return catalogs[source]!
-}
-
 function useCatalog(source: Source) {
   const [items, setItems] = useState<CatalogItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,11 +62,6 @@ export function Online() {
 function useLibraryNames() {
   const families = useStore((s) => s.families)
   return useMemo(() => new Set(families.map((f) => norm(f.family))), [families])
-}
-
-function filterCatalog(items: CatalogItem[], query: string) {
-  const q = norm(query)
-  return q ? items.filter((it) => norm(it.family).includes(q)) : items
 }
 
 function CatalogList({ source, query }: { source: Source; query: string }) {

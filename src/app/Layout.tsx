@@ -1,3 +1,4 @@
+import { ConverterSheet } from '@features/converter/ConverterSheet'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AlertTriangle, ChevronRight, Grid, List, Maximize2, Search, Settings, SlidersHorizontal, X } from 'lucide-react'
@@ -123,6 +124,7 @@ export function Layout() {
 
         <AdobeHint />
         <CommandPalette />
+        <ConverterSheet />
         <UpdateNotice />
       </main>
     </div>
