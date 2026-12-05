@@ -20,16 +20,75 @@ pub async fn open_external(url: String, _app: AppHandle) -> Result<(), String> {
 
 // Library / Indexing
 #[command]
-pub async fn add_folder(state: State<'_, AppState>, path: String, watch: bool) -> Result<i64, String> {
+pub async fn add_folder(state: State<'_, AppState>, path: String, watch: bool, kind: Option<String>) -> Result<i64, String> {
+    let kind = kind.unwrap_or_else(|| "user".into());
+    if !matches!(kind.as_str(), "user" | "system") { return Err("Tipo de pasta inválido".into()); }
     let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
     if !canonical.is_dir() { return Err("Selecione uma pasta".into()); }
     let path = canonical.to_string_lossy().into_owned();
     let existing = state.db.list_folders().await.map_err(|e|e.to_string())?;
     let id = if let Some(folder) = existing.iter().find(|f|f.path == path) { folder.id }
         else { state.db.add_folder(&path, watch).await.map_err(|e|e.to_string())? };
+    if kind == "system" { state.db.set_folder_kind(id, "system").await.map_err(|e|e.to_string())?; }
     refresh_watchers(&state).await?;
     state.indexer.start_indexing().await.map_err(|e|e.to_string())?;
     Ok(id)
+}
+
+/// Lugar sugerido na primeira abertura, com uma contagem rápida (só pela extensão).
+#[derive(serde::Serialize)]
+pub struct FontLocation {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub count: usize,
+    /// A contagem parou no limite de tempo: o número real é maior.
+    pub partial: bool,
+    pub added: bool,
+}
+
+#[command]
+pub async fn suggest_font_locations(state: State<'_, AppState>) -> Result<Vec<FontLocation>, String> {
+    let added: Vec<String> = state.db.list_folders().await.map_err(|e| e.to_string())?.into_iter().map(|f| f.path.to_lowercase()).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = |k: &str| std::env::var(k).ok().map(PathBuf::from);
+        let mut candidates: Vec<(&str, &str, Option<PathBuf>, &str)> = vec![
+            ("windows", "Fontes instaladas no Windows", env("WINDIR").map(|p| p.join("Fonts")), "system"),
+            ("windows_user", "Fontes instaladas só para você", env("LOCALAPPDATA").map(|p| p.join("Microsoft").join("Windows").join("Fonts")), "system"),
+            ("downloads", "Downloads", env("USERPROFILE").map(|p| p.join("Downloads")), "user"),
+            ("documents_fonts", "Documentos\\Fontes", env("USERPROFILE").map(|p| p.join("Documents").join("Fontes")), "user"),
+            ("documents", "Documentos", env("USERPROFILE").map(|p| p.join("Documents")), "user"),
+        ];
+        let mut out = Vec::new();
+        for (id, name, path, kind) in candidates.drain(..) {
+            let Some(path) = path else { continue };
+            if !path.is_dir() { continue; }
+            let (count, partial) = quick_count(&path, std::time::Duration::from_millis(700));
+            // Pastas do usuário sem nenhuma fonte só atrapalham a escolha.
+            if count == 0 && kind == "user" { continue; }
+            let shown = std::fs::canonicalize(&path).unwrap_or(path.clone()).to_string_lossy().into_owned();
+            let is_added = added.contains(&shown.to_lowercase());
+            out.push(FontLocation { id: id.into(), name: name.into(), path: shown, kind: kind.into(), count, partial, added: is_added });
+        }
+        out
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Conta arquivos de fonte sem abri-los, parando no limite de tempo.
+fn quick_count(root: &std::path::Path, budget: std::time::Duration) -> (usize, bool) {
+    let start = std::time::Instant::now();
+    let mut count = 0;
+    for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().flatten() {
+        if start.elapsed() > budget { return (count, true); }
+        if entry.file_type().is_file() && crate::indexer::is_font(entry.path()) { count += 1; }
+    }
+    (count, false)
+}
+
+#[command]
+pub async fn get_library_summary(state: State<'_, AppState>) -> Result<crate::db::LibrarySummary, String> {
+    state.db.library_summary().await.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -144,6 +203,10 @@ pub async fn deactivate_collection(state: State<'_, AppState>, collection_id: i6
 }
 
 async fn activate_faces(state: &AppState, face_ids: Vec<i64>) -> Result<(), String> {
+    // Fontes do Windows já estão instaladas: pular em vez de carregar de novo.
+    let system = state.db.system_face_ids(face_ids.clone()).await.map_err(|e| e.to_string())?;
+    let face_ids: Vec<i64> = face_ids.into_iter().filter(|id| !system.contains(id)).collect();
+    if face_ids.is_empty() { return Ok(()); }
     let faces = face_paths(state, face_ids).await?;
     state.activation.activate_many(&state.db, faces).await.map_err(|e| e.to_string())
 }

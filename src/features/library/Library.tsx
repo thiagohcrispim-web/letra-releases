@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent, type DragEvent } from 'react'
-import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight, Tag as TagIcon } from 'lucide-react'
+import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight, Tag as TagIcon, Columns, PenTool, RefreshCw, FolderOpen } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
@@ -12,13 +12,16 @@ import { buildRows, groupFamilies, sortFamilies } from './grouping'
 import { TagPicker } from './TagPicker'
 import { FormatBadge } from '@components/Badge'
 import { EmptyState } from '@components/EmptyState'
+import { WindowsBadge } from './WindowsBadge'
 import { SearchX } from 'lucide-react'
 import { useFocusTrap } from '@lib/useFocusTrap'
+import { effectivePreviewText } from '@lib/phrases'
 import './library.css'
 
 const CARD_MIN = 220
 const GRID_ROW = 188
 const HEADER_ROW = 40
+const LIST_ROW = 92
 
 /** Espera a pessoa parar de digitar antes de consultar o índice. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -36,6 +39,8 @@ export function Library() {
   const filters = useStore((s) => s.filters)
   const viewMode = useStore((s) => s.viewMode)
   const previewText = useStore((s) => s.previewText)
+  const dailyPhrase = useStore((s) => s.dailyPhrase)
+  const filtersOpen = useStore((s) => s.filtersOpen)
   const previewSize = useStore((s) => s.previewSize)
   const groupBy = useStore((s) => s.groupBy)
   const sortBy = useStore((s) => s.sortBy)
@@ -94,7 +99,7 @@ export function Library() {
   const collapsedSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups])
   const { rows, order, rowOf } = useMemo(() => buildRows(sections, columns, collapsedSet), [sections, columns, collapsedSet])
   const posterHeight = Math.round(Math.min(previewSize, 300) * 1.3 + 64)
-  const rowHeight = viewMode === 'list' ? 64 : viewMode === 'grid' ? GRID_ROW : posterHeight
+  const rowHeight = viewMode === 'list' ? LIST_ROW : viewMode === 'grid' ? GRID_ROW : posterHeight
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -136,6 +141,19 @@ export function Library() {
     e.preventDefault()
     const ids = selectedSet.has(family.family) ? selectedFaceIds() : family.faces.map((f) => f.id)
     setMenu({ x: e.clientX, y: e.clientY, ids })
+  }
+  const openInStudio = (ids: number[]) => {
+    const family = filtered.find((f) => f.faces.some((face) => ids.includes(face.id)))
+    if (family) setPanelFamily(family.family)
+    setMenu(null)
+    navigate('/studio')
+  }
+  // Comparar: uma face por família (a representativa), até 6.
+  const compareFamilies = (ids: number[]) => {
+    const reps = filtered.filter((f) => f.faces.some((face) => ids.includes(face.id))).map((f) => representativeFace(f).id).slice(0, 6)
+    useStore.setState({ compareFaceIds: reps })
+    setMenu(null)
+    navigate('/preview?tab=compare')
   }
   const sendToConverter = (ids: number[]) => {
     useStore.setState({ converterFaceIds: ids })
@@ -219,23 +237,28 @@ export function Library() {
               const i = items.indexOf(document.activeElement as HTMLElement)
               items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
             }}>
-            <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
-              Converter para… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
-            </button>
+            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
+            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
+            <span className="lib-menu__sep" aria-hidden="true" />
+            <button type="button" role="menuitem" onClick={() => compareFamilies(menu.ids)}><Columns size={14} aria-hidden="true" /> Comparar</button>
             <button type="button" role="menuitem" onClick={() => { setTagIds(menu.ids); setMenu(null) }}>
               <TagIcon size={14} aria-hidden="true" /> Tags… <span className="muted">(T)</span>
             </button>
-            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, true); setMenu(null) }}>Ativar</button>
-            <button type="button" role="menuitem" onClick={() => { setFacesActive(menu.ids, false); setMenu(null) }}>Desativar</button>
+            <button type="button" role="menuitem" onClick={() => sendToConverter(menu.ids)}>
+              <RefreshCw size={14} aria-hidden="true" /> Converter… <span className="muted">({menu.ids.length} {menu.ids.length === 1 ? 'estilo' : 'estilos'})</span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => openInStudio(menu.ids)}><PenTool size={14} aria-hidden="true" /> Abrir no Studio</button>
+            <button type="button" role="menuitem" onClick={() => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) }}>
+              <FolderOpen size={14} aria-hidden="true" /> Mostrar na pasta
+            </button>
           </div>
         </div>
       )}
       {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
-      <FilterChips resultCount={filtered.length} />
+      {filtersOpen && <FilterChips resultCount={filtered.length} />}
 
       {(activeCollection || activeSmart) && (
         <div className="lib-selection" role="status">
-          <span className="side-item__dot" style={{ background: (activeCollection ?? activeSmart)!.color }} aria-hidden="true" />
           <span>Mostrando {activeSmart ? 'a coleção inteligente' : 'a coleção'} <strong>{(activeCollection ?? activeSmart)!.name}</strong></span>
           <button type="button" className="lib-icon" aria-label="Mostrar a biblioteca inteira"
             onClick={() => activeSmart ? useStore.getState().applySmartCollection(null) : useStore.getState().showCollection(null)}>
@@ -246,6 +269,8 @@ export function Library() {
 
       {selectedFamilies.length > 1 && (
         <SelectionBar
+          onCompare={() => compareFamilies(selectedFaceIds())}
+          onConvert={() => sendToConverter(selectedFaceIds())}
           collections={collections}
           onAddToCollection={(id) => addToCollection(id).catch(console.error)}
           count={selectedFamilies.length}
@@ -259,7 +284,7 @@ export function Library() {
       {filtered.length === 0 ? (
         families.length === 0 ? (
           <EmptyState icon={<FolderPlus size={24} />} title="Nenhuma fonte ainda"
-            actions={<Button variant="primary" leftIcon={<FolderPlus size={16} />} onClick={() => addFolder().catch(console.error)}>Adicionar pasta</Button>}>
+            actions={<Button variant="primary" size="lg" leftIcon={<FolderPlus size={16} />} onClick={() => addFolder().catch(console.error)}>Adicionar fontes</Button>}>
             Adicione uma pasta de fontes para começar. A indexação roda em segundo plano e você pode usar o app enquanto isso.
           </EmptyState>
         ) : (
@@ -299,7 +324,7 @@ export function Library() {
               const family = row.families[0]
               return (
                 <FamilyRow key={v.key} family={family} poster={viewMode === 'poster'} style={style}
-                  text={previewText || family.family} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
+                  text={effectivePreviewText(previewText, dailyPhrase)} size={viewMode === 'poster' ? Math.min(previewSize, 300) : Math.min(previewSize, 34)}
                   selected={selectedSet.has(family.family)} onClick={(e) => onItemClick(family.family, e)}
                   onDragStart={(e) => onDragStart(family, e)} onContextMenu={(e) => openMenu(family, e)} />
               )
@@ -311,8 +336,10 @@ export function Library() {
   )
 }
 
-function SelectionBar({ count, collections, onAddToCollection, onActivate, onFavorite, onTags, onClear }: {
+function SelectionBar({ count, collections, onAddToCollection, onActivate, onFavorite, onTags, onCompare, onConvert, onClear }: {
   onTags: () => void
+  onCompare: () => void
+  onConvert: () => void
   count: number
   collections: Array<{ id: number; name: string }>
   onAddToCollection: (id: number) => void
@@ -321,19 +348,21 @@ function SelectionBar({ count, collections, onAddToCollection, onActivate, onFav
   onClear: () => void
 }) {
   return (
-    <div className="lib-selection" role="region" aria-label="Ações em lote">
-      <strong>{count} famílias selecionadas</strong>
-      <Button size="sm" variant="primary" onClick={() => onActivate(true)}>Ativar</Button>
-      <Button size="sm" variant="secondary" onClick={() => onActivate(false)}>Desativar</Button>
-      <Button size="sm" variant="ghost" leftIcon={<Star size={14} />} onClick={onFavorite}>Favoritar (F)</Button>
-      <Button size="sm" variant="ghost" leftIcon={<TagIcon size={14} />} onClick={onTags}>Tags (T)</Button>
+    <div className="lib-selbar" role="toolbar" aria-label="Ações das famílias selecionadas">
+      <span className="lib-selbar__count">{count} selecionadas</span>
+      <button type="button" className="lib-selbar__primary" onClick={() => onActivate(true)}>Ativar</button>
+      <button type="button" onClick={() => onActivate(false)}>Desativar</button>
+      <button type="button" onClick={onCompare} title="Até 6 lado a lado">Comparar</button>
       {collections.length > 0 && (
         <select aria-label="Adicionar à coleção" value="" onChange={(e) => e.target.value && onAddToCollection(Number(e.target.value))}>
-          <option value="">Adicionar à coleção…</option>
+          <option value="">Coleção…</option>
           {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       )}
-      <Button size="sm" variant="ghost" onClick={onClear}>Limpar seleção</Button>
+      <button type="button" onClick={onTags} title="Tags (T)">Tags</button>
+      <button type="button" onClick={onFavorite} title="Favoritar (F)" aria-label="Favoritar (F)"><Star size={14} /></button>
+      <button type="button" onClick={onConvert}>Converter…</button>
+      <button type="button" className="lib-selbar__close" aria-label="Limpar seleção" onClick={onClear}><X size={14} /></button>
     </div>
   )
 }
@@ -358,6 +387,7 @@ function useFamilyState(family: FamilyGroup) {
 
 function ActivationSwitch({ family }: { family: FamilyGroup }) {
   const st = useFamilyState(family)
+  if (family.faces.every((f) => f.system)) return <WindowsBadge />
   return (
     <button type="button" className="act-switch" role="switch" aria-checked={st.allActive}
       data-partial={st.activeCount > 0 && !st.allActive} disabled={st.busy}
@@ -403,40 +433,25 @@ interface RowProps {
 function FamilyRow({ family, poster, style, text, size, selected, onClick, onDragStart, onContextMenu }: RowProps) {
   const st = useFamilyState(family)
   const rep = representativeFace(family)
-  const meta = (
-    <div className="lib-row__meta">
-      <div className="lib-row__name">
-        <span>{family.family}</span>
-        <FamilyBadges family={family} />
-        {st.pinned && <Pin size={12} aria-label="Fixada" style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
-      </div>
-      <div className="lib-row__sub">
-        <span>{family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}</span>
-        {st.activeCount > 0 && <span className="lib-row__active">● {st.activeCount} {st.activeCount === 1 ? 'ativa' : 'ativas'}</span>}
-      </div>
-    </div>
-  )
   return (
     <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}
       draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
-      {poster ? (
-        <>
-          <div className="lib-row__meta">
-            <ActivationSwitch family={family} />
-            {meta}
-            <span style={{ flex: 1 }} />
-            <FavoriteButton family={family} />
-          </div>
-          <div className="lib-row__preview"><PreviewText faceId={rep.id} text={text} size={size} /></div>
-        </>
-      ) : (
-        <>
-          <ActivationSwitch family={family} />
-          {meta}
-          <div className="lib-row__preview"><PreviewText faceId={rep.id} text={text} size={size} /></div>
-          <div className="lib-row__actions"><FavoriteButton family={family} /></div>
-        </>
-      )}
+      <div className="lib-row__main">
+        <div className="lib-row__name">
+          <span>{family.family}</span>
+          <FamilyBadges family={family} />
+          {st.pinned && <Pin size={12} aria-label="Fixada" style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
+          <span className="lib-row__sub">
+            {family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}
+            {st.activeCount > 0 && !st.allActive && <> · {st.activeCount} {st.activeCount === 1 ? 'ativa' : 'ativas'}</>}
+          </span>
+        </div>
+        <div className="lib-row__preview"><PreviewText faceId={rep.id} text={text} size={size} editable /></div>
+      </div>
+      <div className="lib-row__actions">
+        <FavoriteButton family={family} />
+        <ActivationSwitch family={family} />
+      </div>
     </div>
   )
 }

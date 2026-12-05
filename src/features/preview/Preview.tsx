@@ -1,3 +1,5 @@
+import { effectivePreviewText } from '@lib/phrases'
+import { useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Maximize2, X } from 'lucide-react'
@@ -23,7 +25,9 @@ const FEATURE_LABEL: Record<string, string> = {
 const DEFAULT_ON = new Set(['liga', 'calt', 'kern'])
 
 export function Preview() {
-  const [tab, setTab] = useState<Tab>('test')
+  const [params] = useSearchParams()
+  const initialTab = params.get('tab')
+  const [tab, setTab] = useState<Tab>(initialTab === 'compare' || initialTab === 'glyphs' ? initialTab : 'test')
   const families = useStore((s) => s.families)
   const panelFamily = useStore((s) => s.panelFamily)
   const compareFaceIds = useStore((s) => s.compareFaceIds)
@@ -164,12 +168,12 @@ function TestBench({ face }: { face: FontFace }) {
       <div className="pv-stage" style={{ background: bg }}>
         <p className="muted" style={{ marginBottom: 12 }}>{face.fullName}</p>
         <p className="pv-text" style={style} contentEditable suppressContentEditableWarning spellCheck={false}
-          onBlur={(e) => s.setPreviewText(e.currentTarget.textContent ?? '')}>{s.previewText || 'Aa'}</p>
+          onBlur={(e) => s.setPreviewText(e.currentTarget.textContent ?? '')}>{effectivePreviewText(s.previewText, s.dailyPhrase)}</p>
       </div>
       {poster && (
         <div className="pv-poster" style={{ background: bg }} onClick={() => setPoster(false)} role="dialog" aria-label="Modo pôster (clique para sair)"
           onKeyDown={(e) => e.key === 'Escape' && setPoster(false)} tabIndex={-1} ref={(el) => el?.focus()}>
-          <p style={{ ...style, fontSize: undefined }}>{s.previewText || 'Aa'}</p>
+          <p style={{ ...style, fontSize: undefined }}>{effectivePreviewText(s.previewText, s.dailyPhrase)}</p>
         </div>
       )}
     </div>
@@ -178,7 +182,7 @@ function TestBench({ face }: { face: FontFace }) {
 
 /** Até 6 fontes lado a lado com o mesmo texto. */
 function Compare({ faces }: { faces: FontFace[] }) {
-  const previewText = useStore((s) => s.previewText)
+  const previewText = useStore((s) => effectivePreviewText(s.previewText, s.dailyPhrase))
   const previewSize = useStore((s) => s.previewSize)
   const { toggleCompare, clearCompare } = useStore.getState()
   if (!faces.length) {

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { nextDailyPhrase } from './phrases'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { invokeSafe, COMMANDS } from './tauri'
 
@@ -41,6 +42,8 @@ export interface FontFace {
   error: string | null
   source?: string | null
   licenseHint?: string | null
+  /** Fonte de uma pasta do Windows: já instalada, aparece sem o botão de ativar. */
+  system?: boolean
 }
 
 export interface FamilyGroup {
@@ -110,6 +113,8 @@ export interface IndexingStatus {
   running: boolean
   total_files: number
   processed_files: number
+  /** Últimas famílias lidas (até 12), mostradas na primeira abertura. */
+  recent_families?: string[]
 }
 
 export interface GlyphProject {
@@ -182,7 +187,14 @@ interface AppState {
   favoriteFaceIds: Set<number>
 
   // Preview
+  /** Texto digitado pelo usuário; vazio = frase do dia. */
   previewText: string
+  /** Frase sorteada nesta abertura (muda a cada abertura). */
+  dailyPhrase: string
+  /** Lateral: seção Coleções aberta (recolhe a Biblioteca). */
+  collectionsExpanded: boolean
+  /** Barra de filtros aberta pelo ícone da busca. */
+  filtersOpen: boolean
   previewSize: number
   previewLineHeight: number
   previewTracking: number
@@ -337,7 +349,10 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   activeCollectionId: null,
   tags: [],
   favoriteFaceIds: new Set(),
-  previewText: 'A rápida raposa marrom salta sobre o cão preguiçoso.',
+  previewText: '',
+  dailyPhrase: nextDailyPhrase(),
+  collectionsExpanded: false,
+  filtersOpen: false,
   previewSize: 48,
   previewLineHeight: 1.5,
   previewTracking: 0,
@@ -663,7 +678,7 @@ export const usePreview = () =>
 
 // Preferências da Biblioteca guardadas entre aberturas (só interface; nada de dados de fontes).
 const PREFS_KEY = 'letra.prefs.v1'
-const PREF_FIELDS = ['previewText', 'previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
+const PREF_FIELDS = ['previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
 type Prefs = Partial<Pick<AppState, typeof PREF_FIELDS[number]>>
 
 try {

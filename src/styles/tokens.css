@@ -6,7 +6,7 @@
   --color-bg-active: #e8e5e1;
   --color-bg-selected: #fff3e6;
 
-  --color-fg: #1a1816;
+  --color-fg: #000000;
   --color-fg-muted: #6b6763;
   --color-fg-subtle: #78736d;   /* 4,7:1 sobre o fundo (WCAG AA) */
 
@@ -16,7 +16,7 @@
   --color-accent: #e87d1a;        /* Laranja Crispy */
   --color-accent-hover: #d66d10;
   --color-accent-muted: #fff3e6;
-  --color-accent-fg: #1a1816;     /* texto escuro sobre o laranja: 6,2:1 */
+  --color-accent-fg: #000000;     /* texto escuro sobre o laranja: 6,2:1 */
   --color-accent-text: #a65400;   /* laranja escurecido para texto: 5,4:1 */
 
   --color-danger: #c42c2c;
@@ -67,9 +67,9 @@
   --radius-full: 9999px;
 
   /* === Sombras === */
-  --shadow-sm: 0 1px 2px rgba(26, 24, 22, 0.06);
-  --shadow-md: 0 4px 8px -2px rgba(26, 24, 22, 0.08), 0 2px 4px -2px rgba(26, 24, 22, 0.04);
-  --shadow-lg: 0 12px 24px -4px rgba(26, 24, 22, 0.1), 0 4px 8px -4px rgba(26, 24, 22, 0.06);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.1), 0 4px 8px -4px rgba(0, 0, 0, 0.06);
 
   /* === Transições === */
   --transition-fast: 120ms ease;
@@ -89,15 +89,35 @@
   --header-height: 56px;
   --footer-height: 40px;
   --panel-width: 360px;
+
+  /* === Lateral (sempre preta, nos dois temas) === */
+  --side-bg: #000000;
+  --side-fg: #ffffff;
+  --side-muted: #a8a29c;
+  --side-hover: #1c1c1c;
+  --side-active: #262626;
+  --side-field: #1c1c1c;
+  --dot-on: #39ff14;
+  --dot-off: #4a4a4a;
 }
+
+/* Barra de rolagem fina e arredondada, que só aparece com o mouse em cima. */
+* { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+*:hover { scrollbar-color: rgba(128, 128, 128, 0.4) transparent; }
+::-webkit-scrollbar { width: 14px; height: 14px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-thumb { background: transparent; border: 5px solid transparent; background-clip: padding-box; border-radius: 8px; }
+*:hover::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.35); }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, 0.6) !important; }
 
 /* === Tema Escuro === */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #1a1816;
-    --color-bg-elevated: #23211f;
-    --color-bg-hover: #2d2a27;
-    --color-bg-active: #36332f;
+    --color-bg: #000000;
+    --color-bg-elevated: #141414;
+    --color-bg-hover: #1f1f1f;
+    --color-bg-active: #2a2a2a;
     --color-bg-selected: #3d2f1a;
 
     --color-fg: #f5f3f0;
@@ -105,7 +125,7 @@
     --color-fg-subtle: #8f8a84;
   --color-accent-hover: #f08d2a;
   --color-accent-muted: #3d2f1a;
-  --color-accent-fg: #1a1816;
+  --color-accent-fg: #000000;
   --color-accent-text: #e87d1a;
   --color-danger: #e85d5d;
   --color-danger-muted: #3d1a1a;
@@ -114,13 +134,13 @@
   --color-warning: #e8b84d;
   --color-warning-muted: #3d331a;
 
-    --color-border: #36332f;
-    --color-border-strong: #45403b;
+    --color-border: #2a2a2a;
+    --color-border-strong: #333333;
 
     --color-accent: #e87d1a;
     --color-accent-hover: #f08d2a;
     --color-accent-muted: #3d2f1a;
-    --color-accent-fg: #1a1816;
+    --color-accent-fg: #000000;
     --color-accent-text: #e87d1a;
 
     --color-danger: #e85d5d;
@@ -146,12 +166,12 @@
   --color-bg-hover: #f0eeeb;
   --color-bg-active: #e8e5e1;
   --color-bg-selected: #fff3e6;
-  --color-fg: #1a1816;
+  --color-fg: #000000;
   --color-fg-muted: #6b6763;
   --color-fg-subtle: #78736d;
   --color-accent-hover: #d66d10;
   --color-accent-muted: #fff3e6;
-  --color-accent-fg: #1a1816;
+  --color-accent-fg: #000000;
   --color-accent-text: #a65400;
   --color-danger: #c42c2c;
   --color-danger-muted: #fdeaea;
@@ -161,23 +181,23 @@
   --color-warning-muted: #fff8e6;
   --color-border: #e8e5e1;
   --color-border-strong: #dcd8d3;
-  --shadow-sm: 0 1px 2px rgba(26, 24, 22, 0.06);
-  --shadow-md: 0 4px 8px -2px rgba(26, 24, 22, 0.08), 0 2px 4px -2px rgba(26, 24, 22, 0.04);
-  --shadow-lg: 0 12px 24px -4px rgba(26, 24, 22, 0.1), 0 4px 8px -4px rgba(26, 24, 22, 0.06);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.1), 0 4px 8px -4px rgba(0, 0, 0, 0.06);
 }
 
 /* Forçar tema escuro */
 [data-theme="dark"] {
-  --color-bg: #1a1816;
-  --color-bg-elevated: #23211f;
-  --color-bg-hover: #2d2a27;
-  --color-bg-active: #36332f;
+  --color-bg: #000000;
+  --color-bg-elevated: #141414;
+  --color-bg-hover: #1f1f1f;
+  --color-bg-active: #2a2a2a;
   --color-bg-selected: #3d2f1a;
   --color-fg: #f5f3f0;
   --color-fg-muted: #a8a39e;
   --color-fg-subtle: #8f8a84;
-  --color-border: #36332f;
-  --color-border-strong: #45403b;
+  --color-border: #2a2a2a;
+  --color-border-strong: #333333;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
   --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.5), 0 4px 8px -4px rgba(0, 0, 0, 0.3);

@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { FirstRun, ONBOARDING_KEY } from './FirstRun/FirstRun'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Layout } from './Layout'
 import { Library } from '@features/library/Library'
@@ -71,6 +72,16 @@ function AppRoutes() {
     }).catch(console.error)
     return () => unlisteners.forEach((fn) => fn())
   }, [])
+
+  // Primeira abertura em tela cheia antes da interface; 'loading' evita piscar a biblioteca.
+  const [firstRun, setFirstRun] = useState<'loading' | 'yes' | 'no'>('loading')
+  useEffect(() => {
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings)
+      .then((s) => setFirstRun(s[ONBOARDING_KEY] === 'true' ? 'no' : 'yes'))
+      .catch(() => setFirstRun('no'))
+  }, [])
+  if (firstRun === 'loading') return null
+  if (firstRun === 'yes') return <FirstRun onDone={() => setFirstRun('no')} />
 
   return (
     <BrowserRouter>

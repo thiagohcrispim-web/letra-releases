@@ -29,24 +29,7 @@ body {
   flex-direction: column;
 }
 
-/* Scrollbar fina */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
-  border-radius: var(--radius-full);
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-fg-subtle);
-  background-clip: content-box;
-}
+/* Barra de rolagem: ver tokens.css */
 
 /* Seleção */
 ::selection {

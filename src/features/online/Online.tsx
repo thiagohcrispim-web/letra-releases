@@ -112,7 +112,7 @@ function CatalogList({ source, query }: { source: Source; query: string }) {
 }
 
 function CatalogRow({ source, item, owned }: { source: Source; item: CatalogItem; owned: boolean }) {
-  const previewText = useStore((s) => s.previewText)
+  const previewText = useStore((s) => s.previewText.trim() ? s.previewText : '')
   const [family, setFamily] = useState<string | null>(null)
   const [state, setState] = useState<{ busy: boolean; progress?: string; error?: string; done?: boolean }>({ busy: false })
 

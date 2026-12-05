@@ -52,6 +52,8 @@ export const COMMANDS = {
   list_families: 'list_families',
   list_faces: 'list_faces',
   list_library_faces: 'list_library_faces',
+  suggest_font_locations: 'suggest_font_locations',
+  get_library_summary: 'get_library_summary',
   get_face: 'get_face',
   search_faces: 'search_faces',
   search_face_ids: 'search_face_ids',

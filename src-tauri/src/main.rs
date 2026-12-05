@@ -138,6 +138,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::list_families,
             commands::list_faces,
             commands::list_library_faces,
+            commands::suggest_font_locations,
+            commands::get_library_summary,
             commands::get_face,
             commands::search_faces,
             commands::search_face_ids,

@@ -112,6 +112,11 @@ npm run lint                                      # 0 erros esperados
   benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e
   60 fps no PC da agência, publicar a release no GitHub.
 
+- Redesign da interface (protótipo aprovado: https://claude.ai/artifact/7US39dDm9yJ1iFX7qH3mxV):
+  etapa 0 (primeira abertura em tela cheia) e etapa 1 (lateral preta em sanfona, prévia editável,
+  filtros na busca, painel com abas, barra de seleção) feitas. Próximas: 2 (menu de contexto e
+  busca unificada), 3 (saúde como avisos), 4 (Studio/Converter como vista e folha), 5 (polimento).
+
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 
 ## Como testar manualmente (Fases 1 e 2)

@@ -1,26 +1,21 @@
 import { useState } from 'react'
-import { Grid, List, Maximize2 } from 'lucide-react'
 import { Chip } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
-import { CLASSIFICATIONS, hasActiveFilters } from './filtering'
+import { CLASSIFICATIONS, PREVIEW_PRESETS, hasActiveFilters } from './filtering'
+import { effectivePreviewText } from '@lib/phrases'
 import { FilterPanel } from './FilterPanel'
 import { GROUP_OPTIONS, SORT_OPTIONS } from './grouping'
 import type { GroupBy, SortBy } from '@lib/store'
 
-const VIEWS = [
-  { mode: 'list', icon: List, label: 'Lista' },
-  { mode: 'grid', icon: Grid, label: 'Grade' },
-  { mode: 'poster', icon: Maximize2, label: 'Pôster' },
-] as const
-
-/** Chips de filtro + modo de visualização. Os chips alternam ao clicar. */
+/** Filtros (abertos pelo ícone da busca), tamanho da prévia e textos salvos. Os chips alternam ao clicar. */
 export function FilterChips({ resultCount }: { resultCount: number }) {
   const filters = useStore((s) => s.filters)
   const setFilters = useStore((s) => s.setFilters)
   const clearFilters = useStore((s) => s.clearFilters)
-  const viewMode = useStore((s) => s.viewMode)
-  const setViewMode = useStore((s) => s.setViewMode)
+  const previewSize = useStore((s) => s.previewSize)
+  const customPreviewTexts = useStore((s) => s.customPreviewTexts)
+  const dailyPhrase = useStore((s) => s.dailyPhrase)
   const searchQuery = useStore((s) => s.searchQuery)
   const supportsTextIds = useStore((s) => s.supportsTextIds)
   const previewText = useStore((s) => s.previewText)
@@ -35,7 +30,7 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
     if (supportsTextIds) { useStore.setState({ supportsTextIds: null }); return }
     setChecking(true)
     try {
-      const ids = await invokeSafe<number[]>(COMMANDS.faces_supporting_text, { text: previewText })
+      const ids = await invokeSafe<number[]>(COMMANDS.faces_supporting_text, { text: effectivePreviewText(previewText, dailyPhrase) })
       useStore.setState({ supportsTextIds: new Set(ids) })
     } finally { setChecking(false) }
   }
@@ -49,6 +44,13 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
     if (id == null) return
     await useStore.getState().refreshCollections()
     useStore.getState().applySmartCollection(id)
+  }
+
+  const onTextChoice = (value: string) => {
+    const st = useStore.getState()
+    if (value.startsWith('t:')) st.setPreviewText(value.slice(2))
+    else if (value === 'save') st.setCustomPreviewTexts([previewText, ...customPreviewTexts].slice(0, 20))
+    else if (value === 'remove') st.setCustomPreviewTexts(customPreviewTexts.filter((t) => t !== previewText))
   }
 
   const toggleClass = (value: string) =>
@@ -119,13 +121,27 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
         </select>
       </label>
       <span className="lib-filters__range" aria-live="polite">{resultCount.toLocaleString('pt-BR')} famílias</span>
-      <div className="lib-views" role="group" aria-label="Modo de visualização">
-        {VIEWS.map(({ mode, icon: Icon, label }) => (
-          <button key={mode} type="button" onClick={() => setViewMode(mode)} aria-pressed={viewMode === mode} aria-label={label} title={label}>
-            <Icon size={16} />
-          </button>
-        ))}
-      </div>
+      <label className="lib-filters__range">
+        Tamanho {previewSize}pt
+        <input type="range" min={8} max={300} value={previewSize} aria-label="Tamanho da prévia"
+          onChange={(e) => useStore.getState().setPreviewSize(Number(e.target.value))} />
+      </label>
+      <select aria-label="Textos de exemplo salvos" value="" onChange={(e) => onTextChoice(e.target.value)}>
+        <option value="">Aa ▾</option>
+        <optgroup label="Prontos">
+          <option value="t:">Frase do dia</option>
+          {PREVIEW_PRESETS.map((p) => <option key={p.label} value={`t:${p.text}`}>{p.label}</option>)}
+        </optgroup>
+        {customPreviewTexts.length > 0 && (
+          <optgroup label="Meus textos">
+            {customPreviewTexts.map((t) => <option key={t} value={`t:${t}`}>{t.length > 40 ? `${t.slice(0, 40)}…` : t}</option>)}
+          </optgroup>
+        )}
+        <optgroup label="Ações">
+          {previewText.trim() && !customPreviewTexts.includes(previewText) && <option value="save">Salvar este texto</option>}
+          {customPreviewTexts.includes(previewText) && <option value="remove">Remover este texto dos salvos</option>}
+        </optgroup>
+      </select>
     </div>
     {panel && <FilterPanel />}
     </>

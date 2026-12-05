@@ -112,6 +112,8 @@ impl Database {
             // Melhorias pós-Fase 9: cor das tags e marcação automática.
             let _ = conn.execute("ALTER TABLE tags ADD COLUMN color TEXT", []);
             let _ = conn.execute("ALTER TABLE face_tags ADD COLUMN auto INTEGER NOT NULL DEFAULT 0", []);
+            // Primeira abertura: pastas do Windows entram como 'system' (somente leitura, sem ativar).
+            let _ = conn.execute("ALTER TABLE folders ADD COLUMN kind TEXT NOT NULL DEFAULT 'user'", []);
             // Nomes gravados antes do corte de espaços: corrige sem reindexar.
             let _ = conn.execute("UPDATE faces SET family = trim(family), full_name = trim(full_name) WHERE family <> trim(family) OR full_name <> trim(full_name)", []);
             let _ = fill_blank_families(&conn);
@@ -160,6 +162,8 @@ pub struct Folder {
     pub path: String,
     pub added_at: DateTime<Utc>,
     pub watch: bool,
+    /// 'user' (pasta do usuário) ou 'system' (fontes já instaladas no Windows).
+    pub kind: String,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -298,12 +302,13 @@ impl Database {
 
     pub async fn list_folders(&self) -> Result<Vec<Folder>> {
         self.with_connection(move |conn| {
-            let mut stmt = conn.prepare("SELECT id, path, added_at, watch FROM folders ORDER BY added_at")?;
+            let mut stmt = conn.prepare("SELECT id, path, added_at, watch, kind FROM folders ORDER BY added_at")?;
             let rows = stmt.query_map([], |row| Ok(Folder {
                 id: row.get(0)?,
                 path: row.get(1)?,
                 added_at: row.get(2)?,
                 watch: row.get(3)?,
+                kind: row.get(4)?,
             }))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         }).await
@@ -330,6 +335,34 @@ impl Database {
     pub async fn get_face(&self, id: i64) -> Result<Option<FontFace>> {
         self.with_connection(move |conn| {
             Ok(conn.query_row(&format!("SELECT {FACE_COLS} FROM faces f WHERE f.id = ?"), params![id], face_from_row).optional()?)
+        }).await
+    }
+
+    pub async fn set_folder_kind(&self, folder_id: i64, kind: &str) -> Result<()> {
+        let kind = kind.to_string();
+        self.with_connection(move |conn| {
+            conn.execute("UPDATE folders SET kind = ? WHERE id = ?", params![kind, folder_id])?;
+            Ok(())
+        }).await
+    }
+
+    /// Fontes de pastas 'system' já estão instaladas no Windows: nunca passam pela ativação.
+    pub async fn system_face_ids(&self, face_ids: Vec<i64>) -> Result<std::collections::HashSet<i64>> {
+        self.with_connection(move |conn| {
+            let mut stmt = conn.prepare("SELECT 1 FROM faces f JOIN files fi ON fi.id = f.file_id JOIN folders d ON d.id = fi.folder_id WHERE f.id = ? AND d.kind = 'system'")?;
+            let mut out = std::collections::HashSet::new();
+            for id in face_ids { if stmt.exists([id])? { out.insert(id); } }
+            Ok(out)
+        }).await
+    }
+
+    /// Resumo mostrado ao fim da primeira leitura.
+    pub async fn library_summary(&self) -> Result<LibrarySummary> {
+        self.with_connection(|conn| {
+            let faces: i64 = conn.query_row("SELECT count(*) FROM faces x JOIN files f ON f.id = x.file_id WHERE f.status IN ('ok','duplicate')", [], |r| r.get(0))?;
+            let families: i64 = conn.query_row("SELECT count(DISTINCT x.family) FROM faces x JOIN files f ON f.id = x.file_id WHERE f.status IN ('ok','duplicate')", [], |r| r.get(0))?;
+            let warnings: i64 = conn.query_row("SELECT count(*) FROM files WHERE status IN ('corrupt','duplicate')", [], |r| r.get(0))?;
+            Ok(LibrarySummary { faces, families, warnings })
         }).await
     }
 
@@ -761,6 +794,13 @@ impl Database {
 }
 
 #[derive(serde::Serialize)]
+pub struct LibrarySummary {
+    pub faces: i64,
+    pub families: i64,
+    pub warnings: i64,
+}
+
+#[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryFace {
     #[serde(flatten)]
@@ -775,15 +815,17 @@ pub struct LibraryFace {
     pub favorite: bool,
     pub source: Option<String>,
     pub license_hint: Option<String>,
+    /// Fonte de uma pasta do Windows: aparece na biblioteca, mas sem ativar.
+    pub system: bool,
 }
 
 impl Database {
     pub async fn library_faces(&self) -> Result<Vec<LibraryFace>> {
         let faces = self.list_faces().await?;
         let (files, favorites) = self.with_connection(|conn| {
-            let mut stmt = conn.prepare("SELECT f.id,f.path,f.size,f.mtime,f.hash,f.format,f.status,f.error,o.source,o.license_hint FROM files f LEFT JOIN font_origins o ON o.path=f.path WHERE f.status IN ('ok','duplicate')")?;
+            let mut stmt = conn.prepare("SELECT f.id,f.path,f.size,f.mtime,f.hash,f.format,f.status,f.error,o.source,o.license_hint,(SELECT kind FROM folders d WHERE d.id=f.folder_id)='system' FROM files f LEFT JOIN font_origins o ON o.path=f.path WHERE f.status IN ('ok','duplicate')")?;
             let files = stmt.query_map([], |r| Ok((r.get::<_,i64>(0)?, (
-                r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?
+                r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,Option<String>>(9)?,r.get::<_,Option<bool>>(10)?.unwrap_or(false)
             ))))?.collect::<std::result::Result<std::collections::HashMap<_,_>,_>>()?;
             let mut stmt = conn.prepare("SELECT face_id FROM favorites")?;
             let favorites = stmt.query_map([], |r| r.get::<_,i64>(0))?.collect::<std::result::Result<std::collections::HashSet<_>,_>>()?;
@@ -792,7 +834,7 @@ impl Database {
         Ok(faces.into_iter().filter_map(|face| {
             files.get(&face.file_id).map(|file| LibraryFace {
                 favorite: favorites.contains(&face.id), file_path:file.0.clone(), file_size:file.1,
-                file_mtime:file.2,file_hash:file.3.clone(),format:file.4.clone(),status:file.5.clone(),error:file.6.clone(),source:file.7.clone(),license_hint:file.8.clone(),face
+                file_mtime:file.2,file_hash:file.3.clone(),format:file.4.clone(),status:file.5.clone(),error:file.6.clone(),source:file.7.clone(),license_hint:file.8.clone(),system:file.9,face
             })
         }).collect())
     }
@@ -808,4 +850,37 @@ fn fill_blank_families(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         conn.execute("UPDATE faces SET family = ?1, full_name = CASE WHEN full_name = '' THEN trim(?1 || ' ' || trim(?2)) ELSE full_name END WHERE id = ?3", rusqlite::params![stem, sub, id])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod first_run_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pasta_do_sistema_fica_marcada_e_fora_da_ativacao() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = Database::new(&tmp.path().join("test.db")).await?;
+        let user = db.add_folder("C:/usuario", true).await?;
+        let system = db.add_folder("C:/Windows/Fonts", true).await?;
+        db.set_folder_kind(system, "system").await?;
+        let folders = db.list_folders().await?;
+        assert_eq!(folders.iter().find(|f| f.id == user).unwrap().kind, "user");
+        assert_eq!(folders.iter().find(|f| f.id == system).unwrap().kind, "system");
+        let face_ids = db.with_connection(move |conn| {
+            let mut ids = Vec::new();
+            for (folder, name) in [(user, "a.ttf"), (system, "b.ttf")] {
+                conn.execute("INSERT INTO files (folder_id, path, size, mtime, hash, format, status) VALUES (?, ?, 1, 1, ?, 'ttf', 'ok')", params![folder, name, name])?;
+                let file = conn.last_insert_rowid();
+                conn.execute("INSERT INTO faces (file_id, face_index, family, subfamily, full_name, postscript_name) VALUES (?, 0, ?, 'Regular', ?, ?)", params![file, name, name, name])?;
+                ids.push(conn.last_insert_rowid());
+            }
+            Ok(ids)
+        }).await?;
+        let system_ids = db.system_face_ids(face_ids.clone()).await?;
+        assert!(!system_ids.contains(&face_ids[0]));
+        assert!(system_ids.contains(&face_ids[1]));
+        let summary = db.library_summary().await?;
+        assert_eq!((summary.faces, summary.families, summary.warnings), (2, 2, 0));
+        Ok(())
+    }
 }

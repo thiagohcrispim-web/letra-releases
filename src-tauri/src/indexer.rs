@@ -18,6 +18,8 @@ pub struct IndexingStatus {
     pub cancelled: bool,
     pub current_file: Option<String>,
     pub errors: Vec<String>,
+    /// Últimas famílias lidas (até 12), para a tela da primeira abertura mostrar ao vivo.
+    pub recent_families: Vec<String>,
 }
 
 pub struct Indexer {
@@ -133,6 +135,7 @@ impl Indexer {
                 std::panic::catch_unwind(|| parse_file(*folder,path)).unwrap_or_else(|_| failed_file(*folder,path,"Falha inesperada ao ler a fonte".into()))
             }).collect::<Vec<_>>()).await?;
             let count=parsed.len();
+            let recent:Vec<String>=parsed.iter().flat_map(|p|p.faces.iter().map(|f|f.family.clone())).filter(|f|!f.is_empty()).collect();
             let errors:Vec<_>=parsed.iter().filter_map(|p|p.error.as_ref().map(|e|format!("{}: {}",p.path,e))).collect();
             persist_files(&self.db, parsed).await?;
             {
@@ -140,6 +143,8 @@ impl Indexer {
                 status.processed_files+=batch.len(); status.parsed_files+=count; status.skipped_files+=skipped;
                 status.current_file=batch.last().map(|(_,p)|p.to_string_lossy().into_owned());
                 let remaining=100usize.saturating_sub(status.errors.len()); status.errors.extend(errors.into_iter().take(remaining));
+                for family in recent { if !status.recent_families.contains(&family) { status.recent_families.push(family); } }
+                let extra=status.recent_families.len().saturating_sub(12); status.recent_families.drain(..extra);
             }
             self.emit().await;
         }
@@ -207,7 +212,7 @@ pub(crate) async fn persist_files(db:&Database, parsed:Vec<ParsedFile>) -> Resul
         }).await
 }
 
-fn is_font(path:&Path)->bool {path.extension().and_then(|s|s.to_str()).map(|s|matches!(s.to_ascii_lowercase().as_str(),"ttf"|"otf"|"ttc"|"woff"|"woff2")).unwrap_or(false)}
+pub(crate) fn is_font(path:&Path)->bool {path.extension().and_then(|s|s.to_str()).map(|s|matches!(s.to_ascii_lowercase().as_str(),"ttf"|"otf"|"ttc"|"woff"|"woff2")).unwrap_or(false)}
 fn file_stamp(path:&Path)->Result<(i64,i64)> {
     let metadata=std::fs::metadata(path)?;
     Ok((metadata.len() as i64,metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos().min(i64::MAX as u128) as i64))

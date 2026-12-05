@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sun, Monitor, RefreshCw } from 'lucide-react'
 import { checkForUpdate, installUpdate, type UpdateInfo } from '../../app/updates'
-import { ONBOARDING_KEY } from '../../app/Onboarding'
+import { ONBOARDING_KEY } from '../../app/FirstRun/FirstRun'
 import { Button, Toggle } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
