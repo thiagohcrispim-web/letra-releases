@@ -146,10 +146,16 @@ pub async fn compute(db: &Database) -> Result<Vec<(i64, String, &'static str)>> 
     Ok(pairs)
 }
 
+/// Uma linha por nome de tag: "Serif" da pasta e do conteúdo é a mesma tag no banco.
+/// Conta cada face uma vez; a origem é "pasta" quando alguma marcação veio de pasta.
 pub fn summarize(pairs: &[(i64, String, &'static str)]) -> Vec<AutoTagPreview> {
-    let mut map: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
-    for (_, name, origin) in pairs { *map.entry((name.clone(), *origin)).or_default() += 1; }
-    let mut list: Vec<_> = map.into_iter().map(|((name, origin), count)| AutoTagPreview { name, count, origin }).collect();
+    let mut map: BTreeMap<&str, (std::collections::HashSet<i64>, &'static str)> = BTreeMap::new();
+    for (id, name, origin) in pairs {
+        let entry = map.entry(name.as_str()).or_insert_with(|| (Default::default(), origin));
+        entry.0.insert(*id);
+        if *origin == "pasta" { entry.1 = "pasta"; }
+    }
+    let mut list: Vec<_> = map.into_iter().map(|(name, (faces, origin))| AutoTagPreview { name: name.to_string(), count: faces.len(), origin }).collect();
     list.sort_by(|a, b| b.count.cmp(&a.count).then(a.name.cmp(&b.name)));
     list
 }
@@ -193,5 +199,13 @@ mod tests {
         assert!(tags.contains(&"Sans".to_string()));
         // Fonte inválida não derruba: só a classificação.
         assert_eq!(content_tags(b"lixo", 0, None, true), vec!["Variável".to_string()]);
+    }
+
+    #[test]
+    fn resumo_junta_origens() {
+        let pares = vec![(1, "Serif".to_string(), "pasta"), (1, "Serif".to_string(), "conteúdo"), (2, "Serif".to_string(), "conteúdo"), (3, "Sans".to_string(), "conteúdo")];
+        let r = summarize(&pares);
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].name.as_str(), r[0].count, r[0].origin), ("Serif", 2, "pasta"));
     }
 }

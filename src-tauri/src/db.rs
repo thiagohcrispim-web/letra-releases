@@ -112,6 +112,9 @@ impl Database {
             // Melhorias pós-Fase 9: cor das tags e marcação automática.
             let _ = conn.execute("ALTER TABLE tags ADD COLUMN color TEXT", []);
             let _ = conn.execute("ALTER TABLE face_tags ADD COLUMN auto INTEGER NOT NULL DEFAULT 0", []);
+            // Nomes gravados antes do corte de espaços: corrige sem reindexar.
+            let _ = conn.execute("UPDATE faces SET family = trim(family), full_name = trim(full_name) WHERE family <> trim(family) OR full_name <> trim(full_name)", []);
+            let _ = fill_blank_families(&conn);
             for column in ["variant TEXT", "file_path TEXT", "result TEXT", "license_hint TEXT", "official_url TEXT"] {
                 let _ = conn.execute(&format!("ALTER TABLE import_audit ADD COLUMN {column}"), []);
             }
@@ -793,4 +796,16 @@ impl Database {
             })
         }).collect())
     }
+}
+
+/// Família vazia (fonte só com espaços no nome): usa o nome do arquivo.
+fn fill_blank_families(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT x.id, f.path, x.subfamily FROM faces x JOIN files f ON f.id = x.file_id WHERE x.family = ''")?;
+    let rows: Vec<(i64, String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (id, path, sub) in rows {
+        let stem = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().trim().to_string()).unwrap_or_default();
+        if stem.is_empty() { continue; }
+        conn.execute("UPDATE faces SET family = ?1, full_name = CASE WHEN full_name = '' THEN trim(?1 || ' ' || trim(?2)) ELSE full_name END WHERE id = ?3", rusqlite::params![stem, sub, id])?;
+    }
+    Ok(())
 }

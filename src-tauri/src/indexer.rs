@@ -233,6 +233,12 @@ pub(crate) fn parse_file(folder_id:i64,path:&Path)->ParsedFile {
             }
         }
         anyhow::ensure!(!faces.is_empty(),"Arquivo sem faces");
+        // Fonte sem nome legível: usa o nome do arquivo para não virar uma linha em branco.
+        let stem=path.file_stem().map(|s|s.to_string_lossy().trim().to_string()).unwrap_or_default();
+        for face in &mut faces {
+            if face.family.is_empty() { face.family=stem.clone(); }
+            if face.full_name.is_empty() { face.full_name=format!("{} {}",face.family,face.subfamily); }
+        }
         Ok(ParsedFile{folder_id,path:path.to_string_lossy().into_owned(),size,mtime,hash,format,faces,error:None})
     };
     work().unwrap_or_else(|err|failed_file(folder_id,path,err.to_string()))
@@ -265,8 +271,9 @@ fn supports_pt_br(font:&read_fonts::FontRef<'_>)->bool{
 
 fn parse_face(font:read_fonts::FontRef<'_>,index:i32)->Result<FontFace>{
     let name=font.name()?;
-    let get=|id:NameId|name.name_record().iter().filter(|r|r.name_id()==id).filter_map(|r|r.string(name.string_data()).ok()).map(|s|s.to_string()).find(|s|!s.is_empty());
-    let family=get(NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(||get(NameId::FAMILY_NAME)).context("Fonte sem nome de família")?;
+    let get=|id:NameId|name.name_record().iter().filter(|r|r.name_id()==id).filter_map(|r|r.string(name.string_data()).ok()).map(|s|s.to_string().trim().to_string()).find(|s|!s.is_empty());
+    // Nomes vêm com espaços nas pontas em algumas fontes; vazio é tratado pelo chamador.
+    let family=get(NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(||get(NameId::FAMILY_NAME)).unwrap_or_default();
     let subfamily=get(NameId::TYPOGRAPHIC_SUBFAMILY_NAME).or_else(||get(NameId::SUBFAMILY_NAME)).unwrap_or_else(||"Regular".into());
     let os2=font.os2().ok();
     let italic=os2.as_ref().map(|o|o.fs_selection().bits()&1!=0).unwrap_or(false);
