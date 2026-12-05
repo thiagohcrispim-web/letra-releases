@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Grid, List, Maximize2 } from 'lucide-react'
 import { Chip } from '@components'
 import { useStore } from '@lib/store'
@@ -18,6 +19,19 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
   const viewMode = useStore((s) => s.viewMode)
   const setViewMode = useStore((s) => s.setViewMode)
   const searchQuery = useStore((s) => s.searchQuery)
+  const supportsTextIds = useStore((s) => s.supportsTextIds)
+  const previewText = useStore((s) => s.previewText)
+  const [checking, setChecking] = useState(false)
+
+  // Lê o cmap de cada fonte no núcleo; pode levar alguns segundos em bibliotecas grandes.
+  const toggleSupports = async () => {
+    if (supportsTextIds) { useStore.setState({ supportsTextIds: null }); return }
+    setChecking(true)
+    try {
+      const ids = await invokeSafe<number[]>(COMMANDS.faces_supporting_text, { text: previewText })
+      useStore.setState({ supportsTextIds: new Set(ids) })
+    } finally { setChecking(false) }
+  }
 
   const saveSmart = async () => {
     const name = window.prompt('Nome da coleção inteligente')?.trim()
@@ -49,6 +63,8 @@ export function FilterChips({ resultCount }: { resultCount: number }) {
       {chip('★ Favoritas', filters.favoritesOnly, () => setFilters({ favoritesOnly: !filters.favoritesOnly }))}
       {chip('● Ativas', filters.activeOnly, () => setFilters({ activeOnly: !filters.activeOnly }))}
       {chip('Acentos PT-BR', filters.ptBrOnly, () => setFilters({ ptBrOnly: !filters.ptBrOnly }), 'Só fontes com ÁÃÇÉÊÕ…')}
+      {chip(checking ? 'Verificando…' : 'Suporta meu texto', supportsTextIds !== null, () => { if (!checking) toggleSupports().catch(console.error) },
+        'Só fontes que têm todos os caracteres do texto de prévia')}
       {chip('Itálico', filters.italic === true, () => setFilters({ italic: filters.italic === true ? null : true }))}
       <span className="lib-filters__sep" aria-hidden="true" />
       <label className="lib-filters__range">

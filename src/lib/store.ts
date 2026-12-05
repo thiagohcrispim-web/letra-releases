@@ -138,6 +138,8 @@ interface AppState {
   /** Apps Adobe abertos na última ativação (dica de reabrir). */
   adobeHint: string[] | null
   viewMode: 'list' | 'grid' | 'poster'
+  /** Filtro "suporta meu texto": faces com todos os caracteres da prévia (null = desligado). */
+  supportsTextIds: Set<number> | null
 
   // Activation
   activeFaceIds: Set<number>
@@ -295,6 +297,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   activeSmartCollectionId: null,
   smartCollections: [],
   faceTags: new Map(),
+  supportsTextIds: null,
   indexing: null,
   adobeHint: null,
   viewMode: 'list',

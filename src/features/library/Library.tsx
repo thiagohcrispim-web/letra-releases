@@ -38,7 +38,12 @@ export function Library() {
   const activeSmartCollectionId = useStore((s) => s.activeSmartCollectionId)
   const activeCollection = collections.find((c) => c.id === activeCollectionId) ?? null
   const activeSmart = smartCollections.find((c) => c.id === activeSmartCollectionId) ?? null
-  const onlyFaceIds = useMemo(() => (activeCollection ? new Set(activeCollection.faceIds) : null), [activeCollection])
+  const supportsTextIds = useStore((s) => s.supportsTextIds)
+  const onlyFaceIds = useMemo(() => {
+    const coll = activeCollection ? new Set(activeCollection.faceIds) : null
+    if (!supportsTextIds) return coll
+    return coll ? new Set([...coll].filter((id) => supportsTextIds.has(id))) : supportsTextIds
+  }, [activeCollection, supportsTextIds])
 
   // Busca no índice FTS (designer, foundry, PostScript, tags). O nome da família é filtrado aqui mesmo.
   const query = useDebounced(searchQuery.trim(), 120)

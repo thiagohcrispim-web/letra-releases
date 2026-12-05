@@ -105,12 +105,8 @@ export const COMMANDS = {
   get_imported_font_license: 'get_imported_font_license',
 
   // Preview / Glyphs
-  get_glyphs: 'get_glyphs',
-  get_glyph_svg: 'get_glyph_svg',
-  get_font_metadata: 'get_font_metadata',
-  get_variable_axes: 'get_variable_axes',
-  get_named_instances: 'get_named_instances',
-  get_opentype_features: 'get_opentype_features',
+  get_font_details: 'get_font_details',
+  faces_supporting_text: 'faces_supporting_text',
 
   // Studio / Glyph Editing
   create_glyph_project: 'create_glyph_project',

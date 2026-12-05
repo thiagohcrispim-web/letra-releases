@@ -297,6 +297,15 @@ impl Database {
         }).await
     }
 
+    /// (id, caminho, índice) de todas as faces legíveis, agrupadas por arquivo.
+    pub async fn face_locations(&self) -> Result<Vec<(i64, String, i64)>> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT f.id, fi.path, f.face_index FROM faces f JOIN files fi ON fi.id = f.file_id WHERE fi.status = 'ok' ORDER BY fi.path")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
     /// Ids das faces que casam com a busca (nome, designer, foundry, PostScript, tags).
     pub async fn search_face_ids(&self, query: String) -> Result<Vec<i64>> {
         let fts_query = fts_query(&query);

@@ -9,6 +9,7 @@ import {
 import { Button } from '@components/Button'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { CommandPalette } from './CommandPalette'
 import { FamilyPanel } from '@features/library/FamilyPanel'
 import { PREVIEW_PRESETS } from '@features/library/filtering'
 import './layout.css'
@@ -223,6 +224,7 @@ export function Layout() {
 
         <StatusBar activeCount={activeCount} totalFonts={totalFonts} />
         <AdobeHint />
+        <CommandPalette />
       </main>
     </div>
   )

@@ -390,34 +390,31 @@ pub async fn list_import_history(state: State<'_, AppState>, source: String) -> 
 pub async fn get_imported_font_license(state: State<'_, AppState>, path: String) -> Result<Option<String>, String> { state.db.imported_font_license(path).await.map_err(|e| e.to_string()) }
 
 // Preview / Glyphs
+/// Caracteres, eixos, instâncias e recursos OpenType de uma face (Fase 5).
 #[command]
-pub async fn get_glyphs(_state: State<'_, AppState>, _face_id: i64) -> Result<Vec<String>, String> {
-    Ok(Vec::new())
+pub async fn get_font_details(state: State<'_, AppState>, face_id: i64) -> Result<crate::glyphs::FontDetails, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        crate::glyphs::font_details(&bytes, face.face_index.max(0) as u32)
+    }).await.map_err(|e| e.to_string())?
 }
 
+/// Filtro "suporta meu texto": faces que têm todos os caracteres. Lê os cmaps em paralelo.
 #[command]
-pub async fn get_glyph_svg(_state: State<'_, AppState>, _face_id: i64, _glyph_id: String) -> Result<String, String> {
-    Ok(String::new())
-}
-
-#[command]
-pub async fn get_font_metadata(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({}))
-}
-
-#[command]
-pub async fn get_variable_axes(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({}))
-}
-
-#[command]
-pub async fn get_named_instances(_state: State<'_, AppState>, _face_id: i64) -> Result<Vec<serde_json::Value>, String> {
-    Ok(Vec::new())
-}
-
-#[command]
-pub async fn get_opentype_features(_state: State<'_, AppState>, _face_id: i64) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({}))
+pub async fn faces_supporting_text(state: State<'_, AppState>, text: String) -> Result<Vec<i64>, String> {
+    use rayon::prelude::*;
+    let locations = state.db.face_locations().await.map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        // Agrupa por arquivo para ler cada arquivo uma vez só (coleções .ttc têm várias faces).
+        let mut by_file: std::collections::BTreeMap<String, Vec<(i64, i64)>> = Default::default();
+        for (id, path, index) in locations { by_file.entry(path).or_default().push((id, index)); }
+        by_file.into_par_iter().flat_map_iter(|(path, faces)| {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            faces.into_iter().filter(|(_, idx)| crate::glyphs::supports_text(&bytes, (*idx).max(0) as u32, &text)).map(|(id, _)| id).collect::<Vec<_>>()
+        }).collect::<Vec<i64>>()
+    }).await.map_err(|e| e.to_string())
 }
 
 // Studio / Glyph Editing

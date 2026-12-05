@@ -1,4 +1,5 @@
-import { Pin, Star, X, FolderOpen } from 'lucide-react'
+import { Pin, Star, X, FolderOpen, Columns, Eye } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { useStore, type FontFace } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { PreviewText } from './PreviewText'
@@ -18,7 +19,9 @@ export function FamilyPanel() {
   const pinnedFaceIds = useStore((s) => s.pinnedFaceIds)
   const favoriteFaceIds = useStore((s) => s.favoriteFaceIds)
   const activating = useStore((s) => s.activating)
-  const { setPanelFamily, toggleFaceActivation, togglePin, setFavorites, setFacesActive } = useStore.getState()
+  const compareFaceIds = useStore((s) => s.compareFaceIds)
+  const navigate = useNavigate()
+  const { setPanelFamily, toggleFaceActivation, togglePin, setFavorites, setFacesActive, toggleCompare } = useStore.getState()
 
   if (!familyName || !family) {
     return <p style={{ padding: 'var(--space-4)', color: 'var(--color-fg-muted)', fontSize: 'var(--text-sm)' }}>Clique numa família para ver os detalhes.</p>
@@ -46,6 +49,15 @@ export function FamilyPanel() {
       </div>
       <div className="fam-panel__body">
         <PreviewText faceId={rep.id} text={previewText} size={40} wrap />
+        <div className="row" style={{ marginTop: 8 }}>
+          <button type="button" className="lib-icon" style={{ width: 'auto', padding: '0 8px', gap: 6, display: 'inline-flex', alignItems: 'center' }}
+            onClick={() => navigate('/preview')}><Eye size={14} /> Testar</button>
+          <button type="button" className="lib-icon" aria-pressed={compareFaceIds.includes(rep.id)}
+            style={{ width: 'auto', padding: '0 8px', gap: 6, display: 'inline-flex', alignItems: 'center' }}
+            title="Comparar lado a lado (até 6)" onClick={() => toggleCompare(rep.id)}>
+            <Columns size={14} /> {compareFaceIds.includes(rep.id) ? 'Na comparação' : 'Comparar'}
+          </button>
+        </div>
 
         <section className="fam-panel__section" aria-label="Estilos">
           <h3>{family.faceCount} {family.faceCount === 1 ? 'estilo' : 'estilos'}</h3>

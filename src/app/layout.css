@@ -67,3 +67,12 @@
   background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); font-size: var(--text-sm); color: var(--color-fg);
 }
 .app-toast button { border: 0; background: transparent; color: var(--color-fg-muted); cursor: pointer; font: inherit; }
+
+/* Paleta de comandos (Ctrl+K) */
+.cmdk { position: fixed; inset: 0; z-index: var(--z-modal, 100); background: rgb(0 0 0 / 0.35); display: flex; justify-content: center; padding-top: 12vh; }
+.cmdk__box { width: min(560px, 92vw); max-height: 60vh; display: flex; flex-direction: column; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); overflow: hidden; }
+.cmdk__box input { font: inherit; font-size: var(--text-base); padding: 14px 16px; border: 0; border-bottom: 1px solid var(--color-border); background: transparent; color: var(--color-fg); outline: none; }
+.cmdk__box ul { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+.cmdk__box li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; color: var(--color-fg); }
+.cmdk__box li[aria-selected='true'] { background: var(--color-accent-muted); color: var(--color-accent); }
+.cmdk__hint { color: var(--color-fg-subtle); font-size: var(--text-xs); }

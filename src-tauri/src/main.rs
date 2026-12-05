@@ -188,12 +188,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::list_import_history,
             commands::get_imported_font_license,
             // Preview / Glyphs
-            commands::get_glyphs,
-            commands::get_glyph_svg,
-            commands::get_font_metadata,
-            commands::get_variable_axes,
-            commands::get_named_instances,
-            commands::get_opentype_features,
+            commands::get_font_details,
+            commands::faces_supporting_text,
             // Studio / Glyph Editing
             commands::create_glyph_project,
             commands::get_glyph_project,
