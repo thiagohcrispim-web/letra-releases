@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, Plug } from 'lucide-react'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { LIBRARY_CHANGED } from '@lib/trash'
 import { ClaudeDesktopGuide } from './ClaudeDesktopGuide'
 import { ProposalCard } from './ProposalCard'
 import type { Proposal } from './proposals'
@@ -111,7 +112,7 @@ export function McpPage() {
           <p className="mcp-muted">Confira o antes e depois. Aprovar gera uma fonte nova; o arquivo original nunca muda.</p>
           {pendingProps.length === 0 && <p className="mcp-empty">Nenhum pedido esperando.</p>}
           <div className="mcp-props">
-            {pendingProps.map((p) => <ProposalCard key={p.id} p={p} onDecided={(text, error) => { setMsg({ text, error }); reloadProposals() }} />)}
+            {pendingProps.map((p) => <ProposalCard key={p.id} p={p} onDecided={(text, error) => { setMsg({ text, error }); reloadProposals(); if (!error) window.dispatchEvent(new Event(LIBRARY_CHANGED)) }} />)}
           </div>
           {doneProps.length > 0 && (
             <>

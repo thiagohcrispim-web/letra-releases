@@ -143,7 +143,7 @@ npm run lint                                      # 0 erros esperados
   ferramentas propose_font_copy / convert_font / proposal_status, tabela mcp_proposals, cartões com antes e depois
   na aba MCP e contador na aba. Aprovar gera a cópia em Documentos\Letra – Editadas (sidecar font-info-save com
   glyph_edits).
-- MCP fase M3 (feito, falta testar com IA real): kerning_pairs (leitura via sidecar font-spacing), kerning/spacing/composites
+- MCP fase M3 (feito; testado em 06/12/2026 chamando o letra-mcp instalado e aprovando no app: Advent MCP com ã e AV −80, coleção "Teste MCP". Falta só o Claude Desktop abrir o servidor): kerning_pairs (leitura via sidecar font-spacing), kerning/spacing/composites
   em propose_font_copy (até 500 pares; kerning novo vai num lookup próprio, o existente fica), missing_glyphs (acentos do
   pt que dá para compor), nível "Ver, propor fontes e organizar" (mcp_level=organize) com propose_organize (coleções,
   tags, favoritos; aplicado numa transação; nunca ativa nem mexe em arquivo). Cartões com antes/depois do kerning.
