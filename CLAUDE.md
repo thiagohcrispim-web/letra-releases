@@ -138,7 +138,11 @@ npm run lint                                      # 0 erros esperados
 - Aba MCP, fase M1 (feito, falta testar com Claude/Codex/Gemini de verdade): letra-mcp.exe só lê (busca, Font Info,
   caracteres, contornos, suporte a texto, saúde), interruptor desligado por padrão (setting mcp_enabled), botões
   que conectam Claude Desktop/Claude Code/Codex/Gemini CLI e registro (tabela mcp_log). Pendente: empacotar
-  letra-mcp.exe no instalador. Próximas: M2 (criar/editar em cópia com aprovação) e M3 (kerning, glifos compostos).
+  letra-mcp.exe no instalador.
+- MCP fase M2 (feito, falta testar com IA real): nível "Ver e propor fontes" (setting mcp_level=propose),
+  ferramentas propose_font_copy / convert_font / proposal_status, tabela mcp_proposals, cartões com antes e depois
+  na aba MCP e contador na aba. Aprovar gera a cópia em Documentos\Letra – Editadas (sidecar font-info-save com
+  glyph_edits). Próxima: M3 (kerning, glifos compostos, organizar coleções/tags).
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

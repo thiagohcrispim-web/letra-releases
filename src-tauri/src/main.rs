@@ -173,6 +173,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::mcp_log,
             commands::mcp_open_claude_config,
             commands::mcp_test,
+            commands::mcp_proposals,
+            commands::mcp_decide,
             commands::save_font_info_copy,
             commands::trash_duplicate_copies,
             commands::remove_face_from_collection,

@@ -207,8 +207,8 @@ impl SidecarManager {
     }
 
     /// Salva uma CÓPIA nova com as mudanças; devolve o caminho. O original nunca é tocado.
-    pub async fn font_info_save(&self, source_font: PathBuf, index: i64, output_dir: PathBuf, format: String, changes: serde_json::Value) -> Result<PathBuf> {
-        let payload = serde_json::json!({"source_font": source_font, "index": index, "output_dir": output_dir, "format": format, "changes": changes});
+    pub async fn font_info_save(&self, source_font: PathBuf, index: i64, output_dir: PathBuf, format: String, changes: serde_json::Value, glyph_edits: serde_json::Value) -> Result<PathBuf> {
+        let payload = serde_json::json!({"source_font": source_font, "index": index, "output_dir": output_dir, "format": format, "changes": changes, "glyph_edits": glyph_edits});
         let output = self.execute("font-info-save", payload.to_string()).await?;
         if !output.status.success() { anyhow::bail!("Não deu para salvar a cópia: {}", String::from_utf8_lossy(&output.stderr)); }
         let v: serde_json::Value = serde_json::from_slice(&output.stdout)?;

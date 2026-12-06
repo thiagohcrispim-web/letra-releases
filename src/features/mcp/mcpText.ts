@@ -16,6 +16,9 @@ export const TOOLS: Record<string, string> = {
   glyph_outlines: 'Ler o desenho de glifos',
   fonts_supporting_text: 'Ver quais fontes têm todos os caracteres de um texto',
   library_health: 'Ver a saúde da biblioteca',
+  propose_font_copy: 'Propor uma cópia com nomes, métricas ou glifos novos',
+  convert_font: 'Propor uma conversão (WOFF2, WOFF, OTF/TTF)',
+  proposal_status: 'Ver se você aprovou',
 }
 
 export const toolLabel = (t: string) => TOOLS[t] ?? t
@@ -26,4 +29,6 @@ export const EXAMPLES = [
   'Compare a altura-x e o peso das minhas fontes serif para texto longo.',
   'Essa fonte tem versalete e números old-style? (diga o nome)',
   'Tem fonte duplicada ou com erro na minha biblioteca?',
+  'Crie uma cópia da Inter chamada “Inter Livro” com entrelinha maior.',
+  'Gere a Lora em WOFF2 para o site.',
 ]

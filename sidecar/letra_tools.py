@@ -421,21 +421,21 @@ def dump_glyphs(args):
     print(json.dumps(out))
 
 
-def build_font(args):
-    """Gera uma fonte NOVA com os glifos editados. O arquivo original nunca é tocado."""
-    data = json.loads(args.input)
-    source = Path(data["source_font_path"])
-    font = open_face(source, data.get("index", 0))
+def apply_glyph_edits(font, edits):
+    """Troca o desenho de glifos (SVG path em unidades da fonte, y para cima). Devolve quantos mudaram."""
+    if not edits:
+        return 0
     if "fvar" in font:
-        raise ValueError("Fontes variáveis ficam somente leitura no Studio nesta versão")
+        raise ValueError("Fontes variáveis não podem ter glifos editados nesta versão")
     is_cff = "CFF " in font
     if not is_cff and "glyf" not in font:
         raise ValueError("Formato de contorno não suportado (só TrueType e CFF)")
-
     order = set(font.getGlyphOrder())
     cmap = font.getBestCmap()
-    for edit in data["glyph_edits"]:
-        name = edit["glyph_id"] if edit["glyph_id"] in order else cmap.get(int(edit.get("unicode") or -1))
+    done = 0
+    for edit in edits:
+        gid = edit.get("glyph_id") or ""
+        name = gid if gid in order else cmap.get(int(edit.get("unicode") or -1))
         if not name:
             continue
         advance = int(round(edit["advance_width"]))
@@ -445,6 +445,21 @@ def build_font(args):
         else:
             lsb = set_glyf_outline(font, name, edit["path_data"])
         font["hmtx"].metrics[name] = (advance, lsb)
+        done += 1
+    if "hhea" in font:
+        font["hhea"].advanceWidthMax = max(a for a, _ in font["hmtx"].metrics.values())
+    return done
+
+
+def build_font(args):
+    """Gera uma fonte NOVA com os glifos editados. O arquivo original nunca é tocado."""
+    data = json.loads(args.input)
+    source = Path(data["source_font_path"])
+    font = open_face(source, data.get("index", 0))
+    if "fvar" in font:
+        raise ValueError("Fontes variáveis ficam somente leitura no Studio nesta versão")
+    is_cff = "CFF " in font
+    apply_glyph_edits(font, data["glyph_edits"])
 
     update_font_names(font, data["new_family_name"])
     if "hhea" in font:
@@ -762,6 +777,8 @@ def font_info_save(args):
     data = json.loads(args.input)
     source = Path(data["source_font"])
     font = open_face(source, data.get("index", 0))
+    # Glifos antes das métricas: os contornos vêm nas unidades originais e escalam junto se o UPM mudar.
+    apply_glyph_edits(font, data.get("glyph_edits") or [])
     apply_font_info(font, data.get("changes") or {})
     fmt = (data.get("format") or "original").lower()
     if fmt in ("woff", "woff2"):

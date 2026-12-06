@@ -24,6 +24,15 @@ export function Tabs() {
   const issues = useStore((s) => s.healthIssues)
   const [warnings, setWarnings] = useState(0)
   const current = tabOf(location.pathname)
+  const [pendingAi, setPendingAi] = useState(0)
+
+  // Pedidos das IAs esperando aprovação (aba MCP).
+  useEffect(() => {
+    const load = () => invokeSafe<unknown[]>(COMMANDS.mcp_proposals, { onlyPending: true }).then((l) => setPendingAi(l.length)).catch(() => {})
+    load()
+    const t = setInterval(load, 5000)
+    return () => clearInterval(t)
+  }, [])
 
   // Avisos recontados ao abrir, ao fim de cada leitura e quando os selos mudam.
   useEffect(() => {
@@ -47,6 +56,7 @@ export function Tabs() {
         <button key={t.path} type="button" role="tab" aria-selected={current === t.path} aria-keyshortcuts={`Control+${i + 1}`}
           onClick={() => navigate(t.path)}>
           {t.label}
+          {t.path === '/mcp' && pendingAi > 0 && <span className="num app-tabs__count app-tabs__count--ai" title="Pedidos das IAs esperando você">{pendingAi}</span>}
           {t.path === '/health' && warnings > 0 && <span className="num app-tabs__count">{warnings.toLocaleString('pt-BR')}</span>}
         </button>
       ))}

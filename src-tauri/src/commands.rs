@@ -870,7 +870,7 @@ pub async fn save_font_info_copy(state: State<'_, AppState>, face_id: i64, forma
     let folder = edited_fonts_dir()?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let out = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
-        .font_info_save(PathBuf::from(&source), face.face_index as i64, folder.clone(), format, changes).await.map_err(|e| format!("{e:#}"))?;
+        .font_info_save(PathBuf::from(&source), face.face_index as i64, folder.clone(), format, changes, serde_json::json!([])).await.map_err(|e| format!("{e:#}"))?;
     if out == PathBuf::from(&source) { return Err("O destino não pode ser o original".into()); }
     let license = face.license.clone().unwrap_or_else(|| "Verificar licença".into());
     crate::online::import_files(&state.db, &folder, vec![out.clone()], "Font Info", &license).await.map_err(|e| format!("{e:#}"))?;
@@ -925,4 +925,63 @@ pub async fn mcp_test(state: State<'_, AppState>) -> Result<Vec<crate::mcp_setup
     let enabled = state.db.with_connection(|c| Ok(c.query_row("SELECT value FROM settings WHERE key = 'mcp_enabled'", [], |r| r.get::<_, String>(0)).unwrap_or_default() == "true"))
         .await.map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || crate::mcp_setup::self_test(enabled)).await.map_err(|e| e.to_string())
+}
+
+/// Propostas das IAs (fase M2). Pendentes primeiro na interface.
+#[command]
+pub async fn mcp_proposals(state: State<'_, AppState>, only_pending: bool) -> Result<Vec<crate::mcp_core::Proposal>, String> {
+    state.db.with_connection(move |c| {
+        c.execute_batch(crate::mcp_core::PROPOSALS_SCHEMA)?;
+        crate::mcp_core::list_proposals(c, only_pending)
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Aprovar gera a cópia (ou as conversões) em Documentos\Letra – Editadas e põe na biblioteca. Recusar só fecha.
+/// O arquivo original nunca é alterado (regra nº 1).
+#[command]
+pub async fn mcp_decide(app: AppHandle, state: State<'_, AppState>, id: i64, approve: bool) -> Result<String, String> {
+    let p = state.db.with_connection(move |c| { c.execute_batch(crate::mcp_core::PROPOSALS_SCHEMA)?; crate::mcp_core::get_proposal(c, id) })
+        .await.map_err(|e| e.to_string())?;
+    if p.status != "pending" { return Err(format!("Esta proposta já está como {}", p.status)); }
+    if !approve {
+        state.db.with_connection(move |c| crate::mcp_core::decide(c, id, "rejected", "Recusada pela pessoa")).await.map_err(|e| e.to_string())?;
+        return Ok("Proposta recusada.".into());
+    }
+    let generated: Result<Vec<String>, String> = async {
+        let face = state.db.get_face(p.face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte de origem não está mais na biblioteca")?;
+        let source = state.db.face_path(p.face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo de origem não encontrado")?;
+        let folder = edited_fonts_dir()?;
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let sidecar = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?;
+        let jobs: Vec<(String, serde_json::Value, serde_json::Value)> = if p.kind == "copy" {
+            vec![(p.payload["format"].as_str().unwrap_or("original").to_string(), p.payload["changes"].clone(), p.payload["glyph_edits"].clone())]
+        } else {
+            p.payload["formats"].as_array().cloned().unwrap_or_default().into_iter()
+                .filter_map(|f| f.as_str().map(String::from)).map(|f| (f, serde_json::json!({}), serde_json::json!([]))).collect()
+        };
+        let mut outs = Vec::new();
+        for (format, changes, edits) in jobs {
+            if !matches!(format.as_str(), "original" | "woff" | "woff2") { return Err("Formato inválido na proposta".into()); }
+            let out = sidecar.font_info_save(PathBuf::from(&source), face.face_index as i64, folder.clone(), format, changes, edits).await.map_err(|e| format!("{e:#}"))?;
+            if out == PathBuf::from(&source) { return Err("O destino não pode ser o original".into()); }
+            outs.push(out);
+        }
+        let license = face.license.clone().unwrap_or_else(|| "Verificar licença".into());
+        crate::online::import_files(&state.db, &folder, outs.clone(), "MCP", &license).await.map_err(|e| format!("{e:#}"))?;
+        refresh_watchers(&state).await?;
+        let _ = app.emit("activation-changed", ());
+        Ok(outs.into_iter().map(|o| o.to_string_lossy().into_owned()).collect())
+    }.await;
+    match generated {
+        Ok(paths) => {
+            let result = serde_json::json!({"files": paths}).to_string();
+            state.db.with_connection(move |c| crate::mcp_core::decide(c, id, "approved", &result)).await.map_err(|e| e.to_string())?;
+            Ok(r"Aprovada: a fonte nova está em Documentos\Letra – Editadas e já na biblioteca.".into())
+        }
+        Err(e) => {
+            let msg = e.clone();
+            let _ = state.db.with_connection(move |c| crate::mcp_core::decide(c, id, "failed", &msg)).await;
+            Err(e)
+        }
+    }
 }

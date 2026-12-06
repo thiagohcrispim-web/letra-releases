@@ -77,6 +77,17 @@ class SidecarTests(unittest.TestCase):
         r2 = self.run_command('font-info-save', {'source_font': str(self.source), 'output_dir': str(self.root/'Editadas'), 'changes': changes})
         self.assertNotEqual(json.loads(r2.stdout)['output'], str(out))
 
+    def test_font_info_save_com_glifo_editado(self):
+        payload = {'source_font': str(self.source), 'output_dir': str(self.root/'Editadas'),
+                   'changes': {'names': {'family': 'Probe IA'}},
+                   'glyph_edits': [{'unicode': ord('A'), 'path_data': 'M0 0L500 0L500 700L0 700Z', 'advance_width': 600}]}
+        r = self.run_command('font-info-save', payload)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = TTFont(json.loads(r.stdout)['output'])
+        name = out.getBestCmap()[ord('A')]
+        self.assertEqual(out['hmtx'].metrics[name][0], 600)
+        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.digest)
+
     def test_never_overwrites(self):
         # Saída ao lado do original: vai para "Letra Convertidas", o original fica intacto.
         beside = self.convert(output_dir=None, formats=['ttf'])

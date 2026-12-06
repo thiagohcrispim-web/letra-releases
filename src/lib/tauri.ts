@@ -93,6 +93,8 @@ export const COMMANDS = {
   mcp_log: 'mcp_log',
   mcp_open_claude_config: 'mcp_open_claude_config',
   mcp_test: 'mcp_test',
+  mcp_proposals: 'mcp_proposals',
+  mcp_decide: 'mcp_decide',
   save_font_info_copy: 'save_font_info_copy',
   trash_duplicate_copies: 'trash_duplicate_copies',
   update_collection: 'update_collection',

@@ -20,6 +20,7 @@
 .app-tabs button[aria-selected='true'] { background: var(--color-bg-elevated); color: var(--color-fg); font-weight: 600; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.06); }
 .app-tabs button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .app-tabs__count { color: var(--status-warn); }
+.app-tabs__count--ai { color: #000000; background: var(--color-accent); border-radius: 999px; padding: 0 6px; }
 .app-link { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; font: inherit; font-size: 13px; color: var(--color-fg-muted); cursor: pointer; }
 .app-link:hover { color: var(--color-fg); background: var(--color-bg-hover); }
 .app-search {

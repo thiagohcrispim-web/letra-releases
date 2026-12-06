@@ -25,6 +25,88 @@ pub const LOG_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mcp_log (
     summary TEXT NOT NULL DEFAULT ''
 )";
 
+/// Propostas da IA (fase M2): nada é gravado até a pessoa aprovar no Letra.
+pub const PROPOSALS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mcp_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    client TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,              -- copy | convert
+    face_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    payload TEXT NOT NULL,           -- JSON: changes, glyph_edits, format(s)
+    status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected | expired | failed
+    result TEXT NOT NULL DEFAULT '', -- caminhos gerados ou motivo
+    decided_at TEXT
+)";
+
+/// Propostas pendentes expiram depois de 24 h.
+pub fn expire_old(conn: &Connection) -> Result<()> {
+    conn.execute("UPDATE mcp_proposals SET status = 'expired', decided_at = datetime('now')
+                  WHERE status = 'pending' AND created_at < datetime('now', '-1 day')", [])?;
+    Ok(())
+}
+
+/// Nível de acesso: "read" (só ver, padrão) ou "propose" (também propor fontes novas).
+pub fn level(conn: &Connection) -> String {
+    setting(conn, KEY_LEVEL).filter(|l| l == "propose").unwrap_or_else(|| "read".into())
+}
+
+pub fn ensure_can_propose(conn: &Connection) -> Result<()> {
+    if level(conn) == "propose" { return Ok(()); }
+    anyhow::bail!("O Letra está em \"Só ver\". Para propor fontes, a pessoa precisa escolher \"Ver e propor fontes\" na aba MCP.")
+}
+
+pub fn create_proposal(conn: &Connection, client: &str, kind: &str, face_id: i64, title: &str, payload: &serde_json::Value) -> Result<i64> {
+    if !matches!(kind, "copy" | "convert") { anyhow::bail!("Tipo de proposta inválido"); }
+    face_file(conn, face_id)?;
+    conn.execute("INSERT INTO mcp_proposals (client, kind, face_id, title, payload) VALUES (?, ?, ?, ?, ?)",
+        params![client, kind, face_id, title.chars().take(200).collect::<String>(), payload.to_string()])?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Proposal {
+    pub id: i64,
+    pub created_at: String,
+    pub client: String,
+    pub kind: String,
+    pub face_id: i64,
+    pub title: String,
+    pub payload: serde_json::Value,
+    pub status: String,
+    pub result: String,
+}
+
+fn row_to_proposal(r: &rusqlite::Row) -> rusqlite::Result<Proposal> {
+    let payload: String = r.get(6)?;
+    Ok(Proposal { id: r.get(0)?, created_at: r.get(1)?, client: r.get(2)?, kind: r.get(3)?, face_id: r.get(4)?, title: r.get(5)?,
+        payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null), status: r.get(7)?, result: r.get(8)? })
+}
+const PROPOSAL_COLS: &str = "id, created_at, client, kind, face_id, title, payload, status, result";
+
+pub fn get_proposal(conn: &Connection, id: i64) -> Result<Proposal> {
+    expire_old(conn)?;
+    conn.query_row(&format!("SELECT {PROPOSAL_COLS} FROM mcp_proposals WHERE id = ?"), [id], row_to_proposal)
+        .optional()?.context("Proposta não encontrada")
+}
+
+pub fn list_proposals(conn: &Connection, only_pending: bool) -> Result<Vec<Proposal>> {
+    expire_old(conn)?;
+    let filter = if only_pending { "WHERE status = 'pending'" } else { "" };
+    let mut s = conn.prepare(&format!("SELECT {PROPOSAL_COLS} FROM mcp_proposals {filter} ORDER BY id DESC LIMIT 50"))?;
+    let v = s.query_map([], row_to_proposal)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// Fecha uma proposta pendente (aprovada, recusada ou com falha). Não reabre propostas já decididas.
+pub fn decide(conn: &Connection, id: i64, status: &str, result: &str) -> Result<()> {
+    if !matches!(status, "approved" | "rejected" | "failed") { anyhow::bail!("Estado inválido"); }
+    let n = conn.execute("UPDATE mcp_proposals SET status = ?, result = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'",
+        params![status, result, id])?;
+    if n == 0 { anyhow::bail!("Esta proposta já foi decidida ou expirou"); }
+    Ok(())
+}
+
 /// Caminho do banco do Letra (o mesmo do app).
 pub fn db_path() -> Result<PathBuf> {
     Ok(directories::ProjectDirs::from("com", "crispypixel", "letra").context("Pasta de dados indisponível")?.data_dir().join("letra.db"))
@@ -37,6 +119,7 @@ pub fn open_db() -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(LOG_SCHEMA)?;
+    conn.execute_batch(PROPOSALS_SCHEMA)?;
     Ok(conn)
 }
 
@@ -216,6 +299,7 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(include_str!("../migrations/schema.sql")).unwrap();
         c.execute_batch(LOG_SCHEMA).unwrap();
+        c.execute_batch(PROPOSALS_SCHEMA).unwrap();
         c.execute("INSERT INTO folders (id, path) VALUES (1, 'C:/F')", []).unwrap();
         for (id, fam, class, scripts) in [(1, "Inter", "sans", r#"["pt-BR"]"#), (2, "Lora", "serif", "[]")] {
             c.execute("INSERT INTO files (id, folder_id, path, size, mtime, hash, format) VALUES (?, 1, ?, 1, 1, ?, 'ttf')", params![id, format!("C:/F/{fam}.ttf"), fam]).unwrap();
@@ -250,6 +334,24 @@ mod tests {
         log(&c, "claude", "library_search", "{}", true, "2 fontes");
         let n: i64 = c.query_row("SELECT COUNT(*) FROM mcp_log", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn propostas_pedem_nivel_e_so_decidem_uma_vez() {
+        let c = db();
+        assert!(ensure_can_propose(&c).is_err());
+        c.execute("INSERT INTO settings (key, value) VALUES (?, 'propose')", [KEY_LEVEL]).unwrap();
+        assert!(ensure_can_propose(&c).is_ok());
+        assert!(create_proposal(&c, "claude", "copy", 999, "x", &serde_json::json!({})).is_err());
+        let id = create_proposal(&c, "claude", "copy", 1, "Inter Livro", &serde_json::json!({"changes": {}})).unwrap();
+        assert_eq!(list_proposals(&c, true).unwrap().len(), 1);
+        decide(&c, id, "rejected", "não").unwrap();
+        assert!(decide(&c, id, "approved", "").is_err());
+        assert_eq!(get_proposal(&c, id).unwrap().status, "rejected");
+        // Pendente velha expira.
+        let old = create_proposal(&c, "claude", "convert", 1, "web", &serde_json::json!({})).unwrap();
+        c.execute("UPDATE mcp_proposals SET created_at = datetime('now','-2 days') WHERE id = ?", [old]).unwrap();
+        assert_eq!(get_proposal(&c, old).unwrap().status, "expired");
     }
 
     #[test]

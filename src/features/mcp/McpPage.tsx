@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, Plug } from 'lucide-react'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { ClaudeDesktopGuide } from './ClaudeDesktopGuide'
+import { ProposalCard } from './ProposalCard'
+import type { Proposal } from './proposals'
 import { CLIENTS, EXAMPLES, TOOLS, toolLabel } from './mcpText'
 import './mcp.css'
 
@@ -10,10 +12,14 @@ interface McpState { exe: string; exeFound: boolean; clients: ClientState[] }
 interface LogRow { id: number; at: string; client: string; tool: string; args: string; ok: boolean; summary: string }
 
 const ENABLED_KEY = 'mcp_enabled'
+const LEVEL_KEY = 'mcp_level'
 
 /** Aba MCP: deixar Claude, Codex ou Gemini consultarem as fontes do Letra. Fase M1: só leitura. */
 export function McpPage() {
   const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [level, setLevel] = useState<'read' | 'propose'>('read')
+  const [proposals, setProposals] = useState<Proposal[]>([])
+  const [showDone, setShowDone] = useState(false)
   const [state, setState] = useState<McpState | null>(null)
   const [log, setLog] = useState<LogRow[]>([])
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
@@ -25,10 +31,13 @@ export function McpPage() {
   }, [])
 
   useEffect(() => {
-    invokeSafe<Record<string, string>>(COMMANDS.get_settings).then((s) => setEnabled(s[ENABLED_KEY] === 'true')).catch(() => setEnabled(false))
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings).then((s) => { setEnabled(s[ENABLED_KEY] === 'true'); setLevel(s[LEVEL_KEY] === 'propose' ? 'propose' : 'read') }).catch(() => setEnabled(false))
     refresh()
     // Registro ao vivo enquanto a aba está aberta.
-    const load = () => invokeSafe<LogRow[]>(COMMANDS.mcp_log, { limit: 100 }).then(setLog).catch(() => {})
+    const load = () => {
+      invokeSafe<LogRow[]>(COMMANDS.mcp_log, { limit: 100 }).then(setLog).catch(() => {})
+      invokeSafe<Proposal[]>(COMMANDS.mcp_proposals, { onlyPending: false }).then(setProposals).catch(() => {})
+    }
     load()
     const t = setInterval(load, 2000)
     return () => clearInterval(t)
@@ -39,6 +48,14 @@ export function McpPage() {
     await invokeSafe(COMMANDS.set_setting, { key: ENABLED_KEY, value: String(next) })
     setEnabled(next)
   }
+
+  const changeLevel = async (next: 'read' | 'propose') => {
+    await invokeSafe(COMMANDS.set_setting, { key: LEVEL_KEY, value: next })
+    setLevel(next)
+  }
+  const reloadProposals = () => invokeSafe<Proposal[]>(COMMANDS.mcp_proposals, { onlyPending: false }).then(setProposals).catch(() => {})
+  const pendingProps = proposals.filter((p) => p.status === 'pending')
+  const doneProps = proposals.filter((p) => p.status !== 'pending')
 
   const connect = async (id: string) => {
     setBusy(id); setMsg(null)
@@ -62,8 +79,7 @@ export function McpPage() {
         <div>
           <h2>Permitir que IAs acessem o Letra</h2>
           <p className="mcp-muted">
-            Nesta versão a IA <strong>só lê</strong>: busca fontes, lê nomes, métricas, caracteres e o desenho dos glifos.
-            Ela não ativa, não muda e não apaga nada. Desligado, toda pergunta é recusada.
+            A IA nunca altera, ativa ou apaga suas fontes. No máximo propõe cópias novas, que só são geradas quando você aprova. Desligado, toda pergunta é recusada.
           </p>
         </div>
         <button type="button" role="switch" aria-checked={!!enabled} aria-label="Permitir que IAs acessem o Letra"
@@ -72,7 +88,36 @@ export function McpPage() {
         </button>
       </section>
 
+      <section className="mcp-level">
+        <h2>O que a IA pode fazer</h2>
+        <div className="mcp-seg" role="radiogroup" aria-label="Nível de acesso">
+          <button type="button" role="radio" aria-checked={level === 'read'} onClick={() => changeLevel('read').catch(console.error)}>
+            <strong>Só ver</strong><span>Busca e lê fontes. Não cria nada.</span>
+          </button>
+          <button type="button" role="radio" aria-checked={level === 'propose'} onClick={() => changeLevel('propose').catch(console.error)}>
+            <strong>Ver e propor fontes</strong><span>Também propõe cópias e conversões. Nada é gerado sem você aprovar aqui.</span>
+          </button>
+        </div>
+      </section>
+
       {msg && <p className={msg.error ? 'mcp-error' : 'mcp-ok'} role="status">{msg.text}</p>}
+
+      {(pendingProps.length > 0 || doneProps.length > 0) && (
+        <section>
+          <h2>Pedidos das IAs {pendingProps.length > 0 && <span className="num mcp-count">{pendingProps.length}</span>}</h2>
+          <p className="mcp-muted">Confira o antes e depois. Aprovar gera uma fonte nova; o arquivo original nunca muda.</p>
+          {pendingProps.length === 0 && <p className="mcp-empty">Nenhum pedido esperando.</p>}
+          <div className="mcp-props">
+            {pendingProps.map((p) => <ProposalCard key={p.id} p={p} onDecided={(text, error) => { setMsg({ text, error }); reloadProposals() }} />)}
+          </div>
+          {doneProps.length > 0 && (
+            <>
+              <button type="button" className="mcp-link" onClick={() => setShowDone(!showDone)}>{showDone ? 'Esconder' : 'Mostrar'} pedidos anteriores ({doneProps.length})</button>
+              {showDone && <div className="mcp-props">{doneProps.map((p) => <ProposalCard key={p.id} p={p} onDecided={(text, error) => setMsg({ text, error })} />)}</div>}
+            </>
+          )}
+        </section>
+      )}
       {state && !state.exeFound && <p className="mcp-error">O servidor (letra-mcp.exe) não foi encontrado em {state.exe}.</p>}
 
       <section>
@@ -108,9 +153,9 @@ export function McpPage() {
 
       <div className="mcp-cols">
         <section>
-          <h2>O que a IA pode fazer</h2>
+          <h2>Ferramentas</h2>
           <ul className="mcp-list">{Object.entries(TOOLS).map(([k, v]) => <li key={k}>{v} <code>{k}</code></li>)}</ul>
-          <p className="mcp-hint">Criar e editar fontes (sempre em cópia, com sua aprovação) chega na próxima fase.</p>
+          <p className="mcp-hint">As três últimas só funcionam em “Ver e propor fontes”.</p>
         </section>
         <section>
           <h2>Experimente pedir</h2>
