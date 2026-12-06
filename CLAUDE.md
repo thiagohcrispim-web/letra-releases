@@ -112,7 +112,7 @@ npm run lint                                      # 0 erros esperados
 - Pós-Fase 9 (antes da alpha): tags em lote (T), tags automáticas por pasta numerada e conteúdo,
   selos de formato, agrupar/ordenar, painel Mais filtros, textos de prévia salvos (Ctrl+T) e modos do
   mapa de glifos. Pasta real (41 mil arquivos no Google Drive): indexação de 43 min na 1ª vez.
-- Alpha 0.2.0-alpha.1 gerada (acima da 0.1.0 já publicada, para o atualizador não "voltar") (instalador assinado em release/, fora do git).
+- Alpha 0.2.0-alpha.2 gerada (com o letra-mcp.exe). Antes: 0.2.0-alpha.1 (acima da 0.1.0 já publicada, para o atualizador não "voltar") (instalador assinado em release/, fora do git).
 - Fase 9 — feita (ícone, apresentação, estados vazios, teclado e contraste, atualização automática,
   benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e
   60 fps no PC da agência, publicar a release no GitHub.
@@ -137,8 +137,8 @@ npm run lint                                      # 0 erros esperados
   Documentos\Letra – Editadas (sidecar font-info / font-info-save), Remover metadados (créditos ficam).
 - Aba MCP, fase M1 (feito, falta testar com Claude/Codex/Gemini de verdade): letra-mcp.exe só lê (busca, Font Info,
   caracteres, contornos, suporte a texto, saúde), interruptor desligado por padrão (setting mcp_enabled), botões
-  que conectam Claude Desktop/Claude Code/Codex/Gemini CLI e registro (tabela mcp_log). Pendente: empacotar
-  letra-mcp.exe no instalador.
+  que conectam Claude Desktop/Claude Code/Codex/Gemini CLI e registro (tabela mcp_log). letra-mcp.exe vai no instalador
+  (externalBin; antes do build rode scripts/build-mcp.ps1 e sidecar/build.ps1).
 - MCP fase M2 (feito, falta testar com IA real): nível "Ver e propor fontes" (setting mcp_level=propose),
   ferramentas propose_font_copy / convert_font / proposal_status, tabela mcp_proposals, cartões com antes e depois
   na aba MCP e contador na aba. Aprovar gera a cópia em Documentos\Letra – Editadas (sidecar font-info-save com
