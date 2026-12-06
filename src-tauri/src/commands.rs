@@ -723,6 +723,20 @@ fn urlencoding_min(s: &str) -> String {
 }
 
 // System
+/// Pergunta nativa do Windows (sim/não). `window.confirm` não é confiável na webview do Tauri.
+#[command]
+pub async fn confirm_dialog(app: AppHandle, message: String, ok_label: Option<String>) -> Result<bool, String> {
+    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
+    let ok = ok_label.unwrap_or_else(|| "OK".into());
+    Ok(app
+        .dialog()
+        .message(message)
+        .title("Letra")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(ok, "Cancelar".into()))
+        .blocking_show())
+}
+
 #[command]
 pub async fn open_folder_dialog(app: AppHandle) -> Result<Option<String>, String> {
     let path = app.dialog().file().blocking_pick_folder();

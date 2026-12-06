@@ -3,6 +3,7 @@ import { Wand2 } from 'lucide-react'
 import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 
 interface PreviewItem { name: string; count: number; origin: 'pasta' | 'conteúdo' }
 
@@ -29,7 +30,7 @@ export function AutoTags() {
     setMessage(`${n.toLocaleString('pt-BR')} marcações aplicadas.`)
   })
   const clear = () => run('Removendo…', async () => {
-    if (!window.confirm('Remover todas as tags automáticas? As tags que você marcou à mão continuam.')) return
+    if (!(await ask('Remover todas as tags automáticas? As tags que você marcou à mão continuam.', 'Remover'))) return
     const n = await invokeSafe<number>(COMMANDS.clear_auto_tags)
     await useStore.getState().refreshTags()
     setMessage(`${n.toLocaleString('pt-BR')} marcações automáticas removidas.`)

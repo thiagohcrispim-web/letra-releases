@@ -4,6 +4,7 @@ import { Plus, Trash2, Sparkles } from 'lucide-react'
 import { Button } from '@components'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 import { EmptyState } from '@components/EmptyState'
 import { Layers } from 'lucide-react'
 import { TagManager } from './TagManager'
@@ -33,7 +34,7 @@ export function Collections() {
       .then(refresh).catch(console.error)
 
   const remove = async (c: Collection) => {
-    if (!window.confirm(`Excluir a coleção "${c.name}"? As fontes continuam na biblioteca.`)) return
+    if (!(await ask(`Excluir a coleção "${c.name}"? As fontes continuam na biblioteca.`, 'Excluir'))) return
     if (useStore.getState().activeCollectionId === c.id) useStore.getState().showCollection(null)
     await invokeSafe(COMMANDS.delete_collection, { id: c.id })
     await refresh()
@@ -47,7 +48,7 @@ export function Collections() {
   }
 
   const removeSmart = async (id: number, smartName: string) => {
-    if (!window.confirm(`Excluir a coleção inteligente "${smartName}"?`)) return
+    if (!(await ask(`Excluir a coleção inteligente "${smartName}"?`, 'Excluir'))) return
     if (useStore.getState().activeSmartCollectionId === id) useStore.getState().applySmartCollection(null)
     await invokeSafe(COMMANDS.delete_smart_collection, { id })
     await refresh()

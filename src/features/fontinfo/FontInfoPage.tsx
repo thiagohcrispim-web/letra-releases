@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Eraser, FolderOpen } from 'lucide-react'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 import { LIBRARY_CHANGED } from '@lib/trash'
 import {
   cleanupSummary, diffFontInfo, EMBEDDING_OPTIONS, hasChanges, metadataCleanup, WIDTH_CLASSES,
@@ -95,7 +96,7 @@ export function FontInfoPage() {
   const save = async () => {
     if (!info || !original) return
     const sameName = !changes.names?.family && !changes.names?.postscript
-    if (sameName && !window.confirm('A cópia vai ter o mesmo nome da original. Se as duas estiverem ativas, o InDesign pode trocar uma pela outra.\n\nDica: mude o nome da família (ex.: “… Editada”).\n\nSalvar mesmo assim?')) return
+    if (sameName && !(await ask('A cópia vai ter o mesmo nome da original. Se as duas estiverem ativas, o InDesign pode trocar uma pela outra.\n\nDica: mude o nome da família (ex.: “… Editada”).\n\nSalvar mesmo assim?', 'Salvar'))) return
     setBusy(true); setError(null)
     try {
       const path = await invokeSafe<string>(COMMANDS.save_font_info_copy, { faceId, format, changes })

@@ -251,6 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::open_dafont_window,
             commands::import_dafont_zip,
             // System
+            commands::confirm_dialog,
             commands::open_folder_dialog,
             commands::open_file_dialog,
             commands::save_file_dialog,

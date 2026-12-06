@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, FolderOpen, X } from 'lucide-react'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 import { loadFace } from '@lib/fontLoader'
 import type { FontInfoData } from '@lib/fontInfoEdit'
 import { PreviewText } from '../library/PreviewText'
@@ -40,7 +41,7 @@ export function ProposalCard({ p, onDecided }: { p: Proposal; onDecided: (msg: s
   }, [p.face_id, p.kind])
 
   const decide = async (approve: boolean) => {
-    if (!approve && !window.confirm('Recusar esta proposta? A IA fica sabendo.')) return
+    if (!approve && !(await ask('Recusar esta proposta? A IA fica sabendo.', 'Recusar'))) return
     setBusy(true)
     try { onDecided(await invokeSafe<string>(COMMANDS.mcp_decide, { id: p.id, approve })) }
     catch (e) { onDecided(String(e), true) }

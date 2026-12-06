@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { binarize, components, groupLetters, letterBits, pairLetters, wordPayload, WORD_ROWS } from './imageLetters'
+import { binarize, components, groupLetters, letterBits, pairLetters, splitLetters, wordPayload, WORD_ROWS } from './imageLetters'
 
 /** Desenha retângulos numa imagem cinza (0 = tinta preta, 255 = fundo). */
 function canvas(w: number, h: number, rects: Array<[number, number, number, number]>, ink = 0, bg = 255) {
@@ -58,5 +58,34 @@ describe('letras da imagem', () => {
     expect(w.width).toBe(112) // 56×16 de tinta → 32 linhas × 112 colunas
     expect(w.bits.length).toBe((112 * WORD_ROWS) / 8)
     expect(w.bits.every((b) => b === 255)).toBe(true)
+  })
+
+  it('corta letras coladas no ponto com menos tinta', () => {
+    // Três blocos 8 px de largura ligados por uma linha fina embaixo (como letras encostadas).
+    const g = canvas(40, 20, [[2, 0, 9, 19], [14, 0, 21, 19], [26, 0, 33, 19], [2, 18, 33, 19]])
+    const letters = groupLetters(components(binarize(g, 40, 20)))
+    expect(letters).toHaveLength(1)
+    const { letters: cut, cuts } = splitLetters(letters, 40, 'nnn')
+    expect(cut).toHaveLength(3)
+    expect(cuts).toHaveLength(2)
+    // Cada corte cai no vão entre os blocos (colunas 10–13 e 22–25).
+    expect(cuts[0]).toBeGreaterThanOrEqual(10); expect(cuts[0]).toBeLessThanOrEqual(13)
+    expect(cuts[1]).toBeGreaterThanOrEqual(22); expect(cuts[1]).toBeLessThanOrEqual(25)
+  })
+
+  it('não corta quando a conta já bate', () => {
+    const g = canvas(20, 20, [[2, 0, 6, 19], [12, 0, 16, 19]])
+    const letters = groupLetters(components(binarize(g, 20, 20)))
+    expect(splitLetters(letters, 20, 'nn').cuts).toHaveLength(0)
+  })
+
+  it('usa o texto: "mi" colado corta perto do fim do m, não no meio', () => {
+    // m largo (3 hastes) e i estreito, ligados embaixo.
+    const g = canvas(52, 26, [[3, 3, 6, 22], [15, 3, 18, 22], [27, 3, 30, 22], [3, 3, 30, 5], [39, 3, 42, 22], [3, 21, 42, 22]])
+    const letters = groupLetters(components(binarize(g, 48, 20)))
+    expect(letters).toHaveLength(1)
+    const { cuts } = splitLetters(letters, 52, 'mi')
+    expect(cuts).toHaveLength(1)
+    expect(cuts[0]).toBeGreaterThanOrEqual(31); expect(cuts[0]).toBeLessThanOrEqual(38)
   })
 })

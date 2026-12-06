@@ -4,7 +4,7 @@ import { invokeSafe, COMMANDS, createEventListener } from '@lib/tauri'
 import { useStore, type FontFace } from '@lib/store'
 import { loadFace } from '@lib/fontLoader'
 import { useFocusTrap } from '@lib/useFocusTrap'
-import { binarize, components, groupLetters, pairLetters, toGray, wordPayload, type ImageLetter, type Mask } from '@lib/imageLetters'
+import { binarize, components, groupLetters, pairLetters, splitLetters, toGray, wordPayload, type ImageLetter, type Mask } from '@lib/imageLetters'
 import '../library/fontInfo.css'
 import './fontFinder.css'
 
@@ -70,17 +70,30 @@ export function FontFinder({ src, onClose }: { src: string; onClose: () => void 
     return { mask, letters: groupLetters(components(mask)) }
   }, [img, crop, offset])
 
-  const paired = useMemo(() => (analysis ? pairLetters(text, analysis.letters, analysis.mask.width) : null), [analysis, text])
+  // Menos letras que o digitado: estão coladas. Corta as mais largas para chegar à conta.
+  const split = useMemo(() => (analysis ? splitLetters(analysis.letters, analysis.mask.width, text) : null), [analysis, text])
+  const paired = useMemo(() => (analysis && split ? pairLetters(text, split.letters, analysis.mask.width) : null), [analysis, split, text])
   const word = useMemo(() => (analysis && text.trim() ? wordPayload(text, analysis.letters, analysis.mask.width) : null), [analysis, text])
-  // Letras coladas (script) ou contagem diferente: compara a palavra inteira.
-  const wholeWord = !!paired && paired.typed !== (analysis?.letters.length ?? 0)
+  const wasCut = !!split?.cuts.length
+  // Contagem que não bate nem cortando (sobra mancha): só a palavra inteira.
+  const wholeWord = !!paired && paired.typed !== (split?.letters.length ?? 0)
   const canCompare = wholeWord ? !!word : !!paired?.payload.length
   const ready = status ? status.done > 0 : false
 
   const compare = async () => {
     if (!paired) return
     setBusy(true); setError(null)
-    try { setResults(await invokeSafe<Match[]>(COMMANDS.shapes_search, wholeWord ? { letters: [], word } : { letters: paired.payload, word: null })) }
+    try {
+      if (wholeWord) setResults(await invokeSafe<Match[]>(COMMANDS.shapes_search, { letters: [], word }))
+      else if (wasCut && word) {
+        // Cortes podem errar: compara letra a letra e a palavra inteira, e junta pelas posições.
+        const [a, b] = await Promise.all([
+          invokeSafe<Match[]>(COMMANDS.shapes_search, { letters: paired.payload, word: null }),
+          invokeSafe<Match[]>(COMMANDS.shapes_search, { letters: [], word }),
+        ])
+        setResults(fuse(a, b))
+      } else setResults(await invokeSafe<Match[]>(COMMANDS.shapes_search, { letters: paired.payload, word: null }))
+    }
     catch (e) { setError(String(e)) }
     finally { setBusy(false) }
   }
@@ -125,14 +138,15 @@ export function FontFinder({ src, onClose }: { src: string; onClose: () => void 
             </button>
           </div>
 
-          {analysis && <LettersPreview mask={analysis.mask} letters={analysis.letters} />}
-          <p className={`ff-muted${text && typed !== count ? ' ff-warn' : ''}`}>
+          {analysis && <LettersPreview mask={analysis.mask} letters={split?.letters ?? analysis.letters} cuts={split?.cuts ?? []} />}
+          <p className={`ff-muted${text && wholeWord ? ' ff-warn' : ''}`}>
             {count === 0 ? 'Nenhuma letra encontrada no recorte. Ajuste o contraste ou o retângulo.'
               : `${count} ${count === 1 ? 'letra encontrada' : 'letras encontradas'} na imagem${text ? `, ${typed} digitada${typed === 1 ? '' : 's'}` : ''}.`}
-            {text && typed !== count && ' Letras coladas ou número diferente: a comparação usa a palavra inteira. Se não for letra cursiva, confira o recorte ou o contraste.'}
+            {text && wasCut && !wholeWord && ' Letras coladas: separei nas linhas tracejadas e comparo letra a letra e a palavra inteira.'}
+            {text && wholeWord && ' Número diferente de letras: a comparação usa a palavra inteira. Confira o recorte ou o contraste.'}
           </p>
 
-          {results && <Results results={results} sample={text || 'Aa'} />}
+          {results && <Results results={results} sample={text || 'Aa'} onShow={onClose} />}
         </div>
       </aside>
     </div>
@@ -169,7 +183,7 @@ function CropBox({ img, crop, onCrop }: { img: HTMLImageElement; crop: Crop; onC
 }
 
 /** O recorte em preto e branco com uma caixa em volta de cada letra encontrada. */
-function LettersPreview({ mask, letters }: { mask: Mask; letters: ImageLetter[] }) {
+function LettersPreview({ mask, letters, cuts }: { mask: Mask; letters: ImageLetter[]; cuts: number[] }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const c = ref.current
@@ -184,11 +198,16 @@ function LettersPreview({ mask, letters }: { mask: Mask; letters: ImageLetter[] 
     ctx.putImageData(data, 0, 0)
     ctx.strokeStyle = '#e87d1a'; ctx.lineWidth = Math.max(1, mask.width / 400)
     for (const l of letters) ctx.strokeRect(l.x0 - 0.5, l.y0 - 0.5, l.x1 - l.x0 + 2, l.y1 - l.y0 + 2)
-  }, [mask, letters])
+    // Cortes das letras coladas, tracejados.
+    ctx.setLineDash([ctx.lineWidth * 4, ctx.lineWidth * 3])
+    ctx.strokeStyle = '#1a7de8'
+    for (const x of cuts) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, mask.height); ctx.stroke() }
+    ctx.setLineDash([])
+  }, [mask, letters, cuts])
   return <canvas ref={ref} className="ff-letters" aria-label={`${letters.length} letras separadas`} />
 }
 
-function Results({ results, sample }: { results: Match[]; sample: string }) {
+function Results({ results, sample, onShow }: { results: Match[]; sample: string; onShow: () => void }) {
   const families = useStore((s) => s.families)
   const byId = useMemo(() => {
     const m = new Map<number, FontFace>()
@@ -200,17 +219,18 @@ function Results({ results, sample }: { results: Match[]; sample: string }) {
     <section>
       <h3 className="ff-sec">Mais parecidas na sua biblioteca</h3>
       <ul className="ff-results">
-        {results.map((r) => { const face = byId.get(r.faceId); return face ? <ResultRow key={r.faceId} face={face} score={r.score} sample={sample} /> : null })}
+        {results.map((r) => { const face = byId.get(r.faceId); return face ? <ResultRow key={r.faceId} face={face} score={r.score} sample={sample} onShow={onShow} /> : null })}
       </ul>
     </section>
   )
 }
 
-function ResultRow({ face, score, sample }: { face: FontFace; score: number; sample: string }) {
+function ResultRow({ face, score, sample, onShow }: { face: FontFace; score: number; sample: string; onShow: () => void }) {
   const [family, setFamily] = useState<string | null>(null)
   const active = !!face.active
   const toggle = useStore((s) => s.toggleFaceActivation)
-  const show = useCallback(() => useStore.getState().setPanelFamily(face.family), [face.family])
+  // Fecha a folha para o painel da família aparecer (ele fica atrás dela).
+  const show = useCallback(() => { useStore.getState().setPanelFamily(face.family); onShow() }, [face.family, onShow])
   useEffect(() => { loadFace(face.id).then(setFamily).catch(() => setFamily(null)) }, [face.id])
   const pct = Math.max(0, Math.round((1 - score) * 100))
   return (
@@ -223,4 +243,17 @@ function ResultRow({ face, score, sample }: { face: FontFace; score: number; sam
       <button type="button" className={`ff-btn${active ? ' is-on' : ''}`} onClick={() => { toggle(face.id).catch(console.error) }}>{active ? 'Ativa' : 'Ativar'}</button>
     </li>
   )
+}
+
+/**
+ * Junta duas listas pela posição (peso/(20+posição) somado); a % mostrada é a melhor das duas.
+ * A primeira (letra a letra, já cortada) pesa o dobro: a palavra inteira erra mais quando as letras se encostam.
+ */
+function fuse(a: Match[], b: Match[]): Match[] {
+  const rank = new Map<number, number>(), best = new Map<number, number>()
+  for (const [list, weight] of [[a, 2], [b, 1]] as const) list.forEach((m, i) => {
+    rank.set(m.faceId, (rank.get(m.faceId) ?? 0) + weight / (20 + i))
+    best.set(m.faceId, Math.min(best.get(m.faceId) ?? Infinity, m.score))
+  })
+  return [...rank.entries()].sort((x, y) => y[1] - x[1]).slice(0, 30).map(([faceId]) => ({ faceId, score: best.get(faceId)! }))
 }

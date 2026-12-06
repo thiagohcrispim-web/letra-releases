@@ -1,5 +1,6 @@
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { useStore } from '@lib/store'
+import { ask } from '@lib/confirm'
 
 /** Resposta do núcleo: o que foi para a Lixeira e o que ficou (com o motivo). */
 export interface TrashReport { moved: string[]; refused: { path: string; reason: string }[] }
@@ -24,7 +25,7 @@ export function trashSummary(r: TrashReport): string {
 /** Desativa as faces, confirma e move os arquivos para a Lixeira do Windows. */
 export async function moveFacesToTrash(faceIds: number[], label: string): Promise<TrashReport | null> {
   if (!faceIds.length) return null
-  const ok = window.confirm(`Mover ${label} para a Lixeira do Windows?\n\nO arquivo sai da biblioteca e de todas as coleções. Dá para restaurar pela Lixeira.`)
+  const ok = await ask(`Mover ${label} para a Lixeira do Windows?\n\nO arquivo sai da biblioteca e de todas as coleções. Dá para restaurar pela Lixeira.`, 'Mover para a Lixeira')
   if (!ok) return null
   const { activeFaceIds, setFacesActive } = useStore.getState()
   const on = faceIds.filter((id) => activeFaceIds.has(id))
@@ -38,7 +39,7 @@ export async function moveFacesToTrash(faceIds: number[], label: string): Promis
 /** Move cópias duplicadas (por arquivo); o núcleo garante que a mais nova fica. */
 export async function moveDuplicatesToTrash(fileIds: number[]): Promise<TrashReport | null> {
   if (!fileIds.length) return null
-  const ok = window.confirm(`Mover ${plural(fileIds.length, 'cópia duplicada', 'cópias duplicadas')} para a Lixeira do Windows?\n\nA cópia mais nova de cada fonte continua na biblioteca. Dá para restaurar pela Lixeira.`)
+  const ok = await ask(`Mover ${plural(fileIds.length, 'cópia duplicada', 'cópias duplicadas')} para a Lixeira do Windows?\n\nA cópia mais nova de cada fonte continua na biblioteca. Dá para restaurar pela Lixeira.`, 'Mover para a Lixeira')
   if (!ok) return null
   const report = await invokeSafe<TrashReport>(COMMANDS.trash_duplicate_copies, { fileIds })
   window.dispatchEvent(new Event(LIBRARY_CHANGED))

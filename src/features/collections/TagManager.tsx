@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 
 /** Renomear (juntando se o nome já existir), mudar a cor e apagar tags. */
 export function TagManager() {
@@ -25,7 +26,7 @@ export function TagManager() {
             {t.auto && <span className="tagp__auto" title="Tem marcações automáticas">auto</span>}
             <span className="muted">{t.count.toLocaleString('pt-BR')} estilos</span>
             <button type="button" className="lib-icon" aria-label={`Apagar a tag ${t.name}`}
-              onClick={() => { if (window.confirm(`Apagar a tag “${t.name}”? As fontes não são afetadas.`)) run(() => invokeSafe(COMMANDS.remove_tag, { tagId: t.id })) }}>
+              onClick={async () => { if (await ask(`Apagar a tag “${t.name}”? As fontes não são afetadas.`, 'Apagar')) run(() => invokeSafe(COMMANDS.remove_tag, { tagId: t.id })) }}>
               <Trash2 size={14} />
             </button>
           </div>

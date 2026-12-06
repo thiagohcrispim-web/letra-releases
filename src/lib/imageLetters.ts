@@ -118,6 +118,110 @@ function absorb(l: ImageLetter, c: Component) {
   l.y0 = Math.min(l.y0, c.y0); l.y1 = Math.max(l.y1, c.y1)
 }
 
+/** Largura esperada de cada caractere, em relação a uma letra comum (i estreito, m largo). */
+function relWidth(ch: string): number {
+  if ("iljIí!.,:;|'".includes(ch)) return 0.45
+  if ('ftrJ1'.includes(ch)) return 0.65
+  if ('mwMW'.includes(ch)) return 1.5
+  if (ch >= 'A' && ch <= 'Z') return 1.15
+  return 1
+}
+
+/**
+ * Letras coladas: quando a imagem tem menos letras que o texto digitado, corta as manchas até chegar à conta.
+ * Escolhe os cortes que somam o menor custo: tinta na coluna do corte (onde as letras se encostam ela é fina)
+ * mais uma penalidade quando o pedaço foge da largura esperada daquele caractere (sabemos o texto: "i" é
+ * estreito, "m" é largo). Também decide quantos pedaços cada mancha vira. Devolve as letras e os x dos cortes.
+ */
+export function splitLetters(letters: ImageLetter[], width: number, text: string): { letters: ImageLetter[]; cuts: number[] } {
+  const chars = [...text].filter((c) => c.trim()).map((c) => c.normalize('NFD')[0])
+  const target = chars.length
+  const need = target - letters.length
+  if (!letters.length || need <= 0) return { letters, cuts: [] }
+  const unit = letters.reduce((s, l) => s + l.x1 - l.x0 + 1, 0) / chars.reduce((s, c) => s + relWidth(c), 0)
+  const minW = Math.max(2, Math.round(unit * 0.2))
+  const pen = (d: number, ch: number) => { const e = unit * relWidth(chars[ch]); return 0.5 * ((d - e) / e) ** 2 }
+  const info = letters.map((l) => {
+    const w = l.x1 - l.x0 + 1
+    const pixels = l.parts.flatMap((c) => c.pixels)
+    const profile = new Uint32Array(w)
+    for (const p of pixels) profile[(p % width) - l.x0]++
+    const h = l.y1 - l.y0 + 1
+    return { w, pixels, ink: (x: number) => profile[x] / h }
+  })
+  // Melhor forma de cortar a mancha i em k pedaços, o primeiro sendo o caractere `start` (prog. dinâmica).
+  const best = (i: number, start: number, k: number): { cost: number; cuts: number[] } => {
+    const { w, ink } = info[i]
+    if (k === 1) return { cost: pen(w, start), cuts: [] }
+    if (w < k * minW) return { cost: Infinity, cuts: [] }
+    let prev = new Float64Array(w).fill(Infinity)
+    const from: Int32Array[] = []
+    for (let x = minW; x <= w - minW; x++) prev[x] = pen(x, start) + ink(x)
+    for (let j = 2; j < k; j++) {
+      const cur = new Float64Array(w).fill(Infinity), back = new Int32Array(w).fill(-1)
+      for (let x = j * minW; x <= w - minW; x++) {
+        for (let y = (j - 1) * minW; y <= x - minW; y++) {
+          const v = prev[y] + pen(x - y, start + j - 1)
+          if (v < cur[x]) { cur[x] = v; back[x] = y }
+        }
+        cur[x] += ink(x)
+      }
+      from.push(back); prev = cur
+    }
+    let end = -1, cost = Infinity
+    for (let x = 0; x < w; x++) { const v = prev[x] + pen(w - x, start + k - 1); if (v < cost) { cost = v; end = x } }
+    if (end < 0) return { cost: Infinity, cuts: [] }
+    const cuts = [end]
+    for (let j = from.length - 1; j >= 0; j--) cuts.unshift(from[j][cuts[0]])
+    return { cost, cuts }
+  }
+  // Quantos caracteres cada mancha leva: programação dinâmica sobre as manchas, na ordem.
+  const n = letters.length
+  const memo = new Map<string, { cost: number; cuts: number[] }>()
+  const get = (i: number, start: number, k: number) => {
+    const key = `${i}:${start}:${k}`
+    let v = memo.get(key)
+    if (!v) { v = best(i, start, k); memo.set(key, v) }
+    return v
+  }
+  // dp[pos] = menor custo usando `pos` caracteres nas manchas já vistas.
+  let dp = new Float64Array(target + 1).fill(Infinity); dp[0] = 0
+  const pick: Int32Array[] = []
+  for (let i = 0; i < n; i++) {
+    const next = new Float64Array(target + 1).fill(Infinity), ch = new Int32Array(target + 1)
+    const maxK = target - (n - 1 - i) // cada mancha seguinte precisa de pelo menos 1
+    for (let pos = 0; pos <= target; pos++) {
+      if (!Number.isFinite(dp[pos])) continue
+      for (let k = 1; pos + k <= maxK && k <= need + 1; k++) {
+        const v = dp[pos] + get(i, pos, k).cost
+        if (v < next[pos + k]) { next[pos + k] = v; ch[pos + k] = k }
+      }
+    }
+    pick.push(ch); dp = next
+  }
+  if (!Number.isFinite(dp[target])) return { letters, cuts: [] }
+  const take = new Array<number>(n), starts = new Array<number>(n)
+  for (let i = n - 1, r = target; i >= 0; i--) { take[i] = pick[i][r]; r -= take[i]; starts[i] = r }
+  const extra = take.map((k) => k - 1)
+  const table = (i: number) => get(i, starts[i], take[i])
+  const out: ImageLetter[] = []
+  const cuts: number[] = []
+  letters.forEach((l, i) => {
+    if (!extra[i]) { out.push(l); return }
+    const at = table(i).cuts.map((x) => l.x0 + x)
+    cuts.push(...at)
+    const edges = [l.x0, ...at, l.x1 + 1]
+    for (let j = 0; j + 1 < edges.length; j++) {
+      const own = info[i].pixels.filter((p) => { const x = p % width; return x >= edges[j] && x < edges[j + 1] })
+      if (!own.length) continue
+      const c: Component = { x0: width, y0: Infinity, x1: -1, y1: -1, pixels: own }
+      for (const p of own) { const x = p % width, y = (p - x) / width; c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y) }
+      out.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, parts: [c] })
+    }
+  })
+  return { letters: out, cuts }
+}
+
 /** Altura da palavra no modo "palavra inteira" (igual ao núcleo). */
 export const WORD_ROWS = 32
 export interface WordPayload { text: string; width: number; bits: number[] }

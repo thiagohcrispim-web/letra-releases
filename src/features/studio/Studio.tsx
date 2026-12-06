@@ -4,6 +4,7 @@ import { ArrowLeft, Clipboard, Copy, Download, Upload, Undo2, Redo2, RotateCcw, 
 import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { ask } from '@lib/confirm'
 import { KerningPanel } from './KerningPanel'
 import { representativeFace } from '../library/filtering'
 import { GlyphCanvas } from './GlyphCanvas'
@@ -58,7 +59,7 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
     try {
       const font = await invokeSafe<StudioFont>(COMMANDS.studio_glyphs, { faceId })
       const warn = licenseWarnings(font)
-      if (warn.length && !window.confirm(`Atenção à licença:\n\n• ${warn.join('\n• ')}\n\nContinuar mesmo assim?`)) return
+      if (warn.length && !(await ask(`Atenção à licença:\n\n• ${warn.join('\n• ')}\n\nContinuar mesmo assim?`, 'Continuar'))) return
       const id = await invokeSafe<number>(COMMANDS.create_glyph_project, { sourceFaceId: faceId, newFamilyName: newName.trim() })
       await refresh()
       onOpen({ id, sourceFaceId: faceId, newFamilyName: newName.trim(), updatedAt: '', sourceName: family?.family ?? '', edits: 0 })
@@ -106,7 +107,7 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
                 </div>
                 <Button variant="outline" size="sm" onClick={() => onOpen(p)}>Abrir</Button>
                 <Button variant="ghost" size="sm" aria-label={`Excluir ${p.newFamilyName}`} onClick={async () => {
-                  if (!window.confirm(`Excluir o projeto "${p.newFamilyName}" e as edições dele? A fonte original não é afetada.`)) return
+                  if (!(await ask(`Excluir o projeto "${p.newFamilyName}" e as edições dele? A fonte original não é afetada.`, 'Excluir'))) return
                   await invokeSafe(COMMANDS.delete_glyph_project, { id: p.id }).catch((e) => setError(String(e)))
                   refresh()
                 }}><Trash2 size={14} /></Button>

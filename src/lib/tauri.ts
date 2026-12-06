@@ -165,6 +165,7 @@ export const COMMANDS = {
   // System
   open_folder_dialog: 'open_folder_dialog',
   open_file_dialog: 'open_file_dialog',
+  confirm_dialog: 'confirm_dialog',
   save_file_dialog: 'save_file_dialog',
   show_in_folder: 'show_in_folder',
   copy_to_clipboard: 'copy_to_clipboard',
