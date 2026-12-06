@@ -115,3 +115,10 @@ export function buildQueue(data: Lists): Issue[] {
   }
   return out
 }
+
+/** Tom da linha da família: vinho para arquivo com erro ou sumido, laranja queimado para conflito. */
+export function familyTone(issues: (HealthKind | undefined)[]): 'broken' | 'conflict' | null {
+  if (issues.some((i) => i === 'corrupt' || i === 'missing')) return 'broken'
+  if (issues.includes('conflict')) return 'conflict'
+  return null
+}

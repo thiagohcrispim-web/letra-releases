@@ -7,6 +7,7 @@ import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { AutoTags } from './AutoTags'
 import { SyncSettings } from './SyncSettings'
+import { DisplaySettings, FolderSettings, PreviewTextsSettings } from './LibrarySettings'
 import '../pages.css'
 
 const THEMES = [
@@ -15,7 +16,7 @@ const THEMES = [
   { value: 'dark', label: 'Escuro', icon: Moon },
 ] as const
 
-/** Ajustes reais: tema, bandeja, iniciar com o Windows e aviso da Adobe. */
+/** Ajustes: tema, ativação e bandeja, exibição, textos de prévia, pastas, tags, sync e atualizações. */
 export function Settings() {
   const theme = useStore((s) => s.theme)
   const setTheme = useStore((s) => s.setTheme)
@@ -77,21 +78,32 @@ export function Settings() {
           <section className="card">
             <h2>Ativação e bandeja</h2>
             <Toggle label="Iniciar com o Windows" checked={autostart} onChange={toggleAutostart}
-              description="Abre minimizado na bandeja e reativa as fontes fixadas" />
+              description="Abre junto com o Windows e reativa as fontes fixadas" />
+            <Toggle label="Iniciar escondido" checked={flag('start_hidden')} onChange={(v) => setFlag('start_hidden', v)} disabled={!autostart}
+              description="Ao abrir com o Windows, fica só na bandeja até você clicar no ícone" />
             <Toggle label="Fechar para a bandeja" checked={flag('close_to_tray')} onChange={(v) => setFlag('close_to_tray', v)}
               description="O X esconde a janela; as fontes ativas continuam ativas. Use Sair na bandeja para encerrar." />
             <Toggle label="Avisar quando apps da Adobe estiverem abertos" checked={flag('show_adobe_warning')}
               onChange={(v) => setFlag('show_adobe_warning', v)}
               description="Photoshop e InDesign só enxergam fontes novas depois de reabrir" />
+            <p className="muted">Ao sair do Letra, as fontes ativas são desativadas. As fixadas voltam sozinhas na próxima abertura.</p>
           </section>
+
+          <DisplaySettings />
+
+          <PreviewTextsSettings />
+
+          <FolderSettings />
 
           <AutoTags />
 
           <SyncSettings />
 
           <section className="card">
-            <h2>Sobre</h2>
+            <h2>Atualizações e sobre</h2>
             <p className="muted">Letra {version && `${version} `}— gerenciador de fontes para Windows. Funciona offline e nunca altera seus arquivos de fonte.</p>
+            <Toggle label="Atualizar automaticamente" checked={flag('auto_update', false)} onChange={(v) => setFlag('auto_update', v)}
+              description="Ao abrir, baixa a versão nova, confere a assinatura e reinicia o Letra sozinho" />
             <div className="row">
               <Button size="sm" variant="outline" leftIcon={<RefreshCw size={14} />} loading={checking} onClick={check}>Procurar atualizações</Button>
               {update && <Button size="sm" variant="primary" loading={installing} onClick={install}>Instalar {update.version} e reiniciar</Button>}

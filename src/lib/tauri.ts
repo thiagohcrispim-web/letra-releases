@@ -44,6 +44,7 @@ export const COMMANDS = {
   add_folder: 'add_folder',
   remove_folder: 'remove_folder',
   list_folders: 'list_folders',
+  export_faces_zip: 'export_faces_zip',
   start_indexing: 'start_indexing',
   stop_indexing: 'stop_indexing',
   get_indexing_status: 'get_indexing_status',

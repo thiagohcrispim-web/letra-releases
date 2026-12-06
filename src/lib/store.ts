@@ -167,6 +167,8 @@ interface AppState {
   collapsedGroups: string[]
   /** Textos de prévia salvos pelo usuário. */
   customPreviewTexts: string[]
+  /** Velocidade da roda do mouse na lista (Ajustes). */
+  scrollSpeed: 'slow' | 'normal' | 'fast'
   /** Filtro "suporta meu texto": faces com todos os caracteres da prévia (null = desligado). */
   supportsTextIds: Set<number> | null
   /** Faces enviadas para o Conversor (clique direito → Converter para…). */
@@ -347,6 +349,7 @@ const defaultState: Omit<AppState, keyof AppActions> = {
   sortBy: 'name',
   collapsedGroups: [],
   customPreviewTexts: [],
+  scrollSpeed: 'normal',
   activeFaceIds: new Set(),
   pinnedFaceIds: new Set(),
   activating: new Set(),
@@ -684,7 +687,7 @@ export const usePreview = () =>
 
 // Preferências da Biblioteca guardadas entre aberturas (só interface; nada de dados de fontes).
 const PREFS_KEY = 'letra.prefs.v1'
-const PREF_FIELDS = ['theme', 'previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
+const PREF_FIELDS = ['theme', 'previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts', 'scrollSpeed'] as const
 type Prefs = Partial<Pick<AppState, typeof PREF_FIELDS[number]>>
 
 try {

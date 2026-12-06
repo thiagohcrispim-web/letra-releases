@@ -13,6 +13,8 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { DocumentFonts } from '@features/activation/DocumentFonts'
 import { isDocument, OPEN_DOCUMENT } from '@lib/docFonts'
 import { FontFinder } from '@features/finder/FontFinder'
+import { openIdentify } from '@features/finder/IdentifyFont'
+import { StatusBar, isOver } from './StatusBar'
 import { isImage, openImage, OPEN_IMAGE } from '@lib/imageLetters'
 import './layout.css'
 
@@ -62,7 +64,13 @@ function ImageDrop({ studio }: { studio: boolean }) {
     getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type !== 'drop') return
       const img = event.payload.paths.find(isImage)
-      if (img) invokeSafe<string>(COMMANDS.read_image_file, { path: img }).then(openImage).catch(console.error)
+      if (!img) return
+      // Solta no botão "Identificar fonte" ou com a tela de upload aberta: vai para o upload.
+      if (document.querySelector('.idf') || isOver(document.querySelector('[data-identify-drop]'), event.payload.position)) {
+        openIdentify(img)
+        return
+      }
+      invokeSafe<string>(COMMANDS.read_image_file, { path: img }).then(openImage).catch(console.error)
     }).then((fn) => { unlisten = fn }).catch(() => {})
     return () => { window.removeEventListener(OPEN_IMAGE, onOpen); window.removeEventListener('paste', onPaste); unlisten?.() }
   }, [studio])
@@ -195,6 +203,7 @@ export function Layout() {
             </aside>
           )}
         </div>
+        {!location.pathname.startsWith('/studio') && <StatusBar />}
 
         <AdobeHint />
         <CommandPalette />

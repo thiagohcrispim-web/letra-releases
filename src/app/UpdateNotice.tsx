@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, X } from 'lucide-react'
 import { Button } from '@components/Button'
-import { createEventListener } from '@lib/tauri'
+import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { checkForUpdate, installUpdate, type UpdateInfo } from './updates'
 
 /** Verifica atualização em silêncio 10 s depois de abrir e mostra um aviso discreto. */
@@ -13,7 +13,20 @@ export function UpdateNotice() {
 
   useEffect(() => {
     // Sem rede ou sem versão publicada: falha em silêncio, o usuário pode procurar em Ajustes.
-    const t = window.setTimeout(() => { checkForUpdate().then(setInfo).catch(() => {}) }, 10_000)
+    // Com "Atualizar automaticamente" ligado, procura logo ao abrir e já instala (reinicia sozinho).
+    let t = 0
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings).catch(() => ({} as Record<string, string>)).then((settings) => {
+      const auto = settings.auto_update === 'true'
+      t = window.setTimeout(() => {
+        checkForUpdate().then((found) => {
+          setInfo(found)
+          if (found && auto) {
+            setBusy(true)
+            installUpdate().catch((e) => { setBusy(false); setError(String(e)) })
+          }
+        }).catch(() => {})
+      }, auto ? 3_000 : 10_000)
+    })
     return () => window.clearTimeout(t)
   }, [])
 

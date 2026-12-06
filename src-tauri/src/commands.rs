@@ -415,6 +415,74 @@ pub async fn show_face_in_folder(state: State<'_, AppState>, face_id: i64) -> Re
     show_in_folder(path).await
 }
 
+/// Exporta cópias dos arquivos das faces num .zip (coleção). Os originais só são lidos.
+#[command]
+pub async fn export_faces_zip(state: State<'_, AppState>, face_ids: Vec<i64>, dest: String) -> Result<usize, String> {
+    let mut paths: Vec<String> = Vec::new();
+    for id in face_ids {
+        if let Some(p) = state.db.face_path(id).await.map_err(|e| e.to_string())? {
+            if !paths.contains(&p) { paths.push(p); }
+        }
+    }
+    if paths.is_empty() { return Err("Nenhum arquivo para exportar".into()); }
+    tokio::task::spawn_blocking(move || write_fonts_zip(&paths, std::path::Path::new(&dest)))
+        .await.map_err(|e| e.to_string())?
+}
+
+/// Grava o .zip em .tmp e renomeia no fim (escrita atômica). Nomes repetidos ganham " (2)".
+pub(crate) fn write_fonts_zip(paths: &[String], dest: &std::path::Path) -> Result<usize, String> {
+    use std::io::Write;
+    let tmp = dest.with_extension("zip.tmp");
+    let result = (|| -> Result<usize, String> {
+        let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut used = std::collections::HashSet::new();
+        let mut count = 0;
+        for p in paths {
+            let Ok(bytes) = std::fs::read(p) else { continue }; // sumiu do disco: pula
+            let path = std::path::Path::new(p);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("fonte");
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+            let mut name = format!("{stem}.{ext}");
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) { name = format!("{stem} ({n}).{ext}"); n += 1; }
+            zip.start_file(name, opts).map_err(|e| e.to_string())?;
+            zip.write_all(&bytes).map_err(|e| e.to_string())?;
+            count += 1;
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+        Ok(count)
+    })();
+    match result {
+        Ok(count) => { std::fs::rename(&tmp, dest).map_err(|e| e.to_string())?; Ok(count) }
+        Err(e) => { let _ = std::fs::remove_file(&tmp); Err(e) }
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    #[test]
+    fn zip_keeps_originals_and_renames_repeated_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let fa = a.join("Fonte.ttf");
+        let fb = b.join("Fonte.ttf");
+        std::fs::write(&fa, b"um").unwrap();
+        std::fs::write(&fb, b"dois").unwrap();
+        let dest = tmp.path().join("colecao.zip");
+        let paths = vec![fa.to_string_lossy().into_owned(), fb.to_string_lossy().into_owned(), "sumiu.ttf".into()];
+        assert_eq!(super::write_fonts_zip(&paths, &dest).unwrap(), 2);
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        let names: Vec<_> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect();
+        assert_eq!(names, vec!["Fonte.ttf", "Fonte (2).ttf"]);
+        assert_eq!(std::fs::read(&fa).unwrap(), b"um");
+        assert!(!tmp.path().join("colecao.zip.tmp").exists());
+    }
+}
+
 #[command]
 pub async fn restore_ignored_file(state: State<'_, AppState>, file_id: i64) -> Result<(), String> {
     state.db.restore_ignored_file(file_id).await.map_err(|e| e.to_string())?;

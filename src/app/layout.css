@@ -9,7 +9,7 @@
 .app-error button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; display: flex; }
 
 /* Barra de cima (v2): abas na altura do logo, links e busca à direita. Sem linha embaixo. */
-.app-header { display: flex; align-items: center; gap: 16px; height: 72px; padding: 24px 32px 0; box-sizing: border-box; flex-shrink: 0; }
+.app-header { display: flex; align-items: center; gap: 16px; height: 72px; padding: 24px var(--page-x) 0; box-sizing: border-box; flex-shrink: 0; }
 .app-header__spacer { flex: 1; }
 .app-tabs { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--color-bg-hover); }
 .app-tabs button {

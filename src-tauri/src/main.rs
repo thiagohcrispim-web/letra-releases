@@ -266,11 +266,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::shapes_build,
             commands::shapes_search,
             commands::read_image_file,
+            commands::export_faces_zip,
         ])
         .setup(|app| {
             build_tray(app)?;
             // Aberto pelo Windows no login: fica só na bandeja.
-            if !std::env::args().any(|a| a == MINIMIZED_ARG) {
+            // Ajustes → "Iniciar escondido" (start_hidden, ligado por padrão) decide se fica só na bandeja.
+            let start_hidden = {
+                let db = Arc::clone(&app.state::<AppState>().db);
+                tauri::async_runtime::block_on(db.get_setting("start_hidden")).ok().flatten().as_deref() != Some("false")
+            };
+            if !std::env::args().any(|a| a == MINIMIZED_ARG) || !start_hidden {
                 show_main_window(app.handle());
             }
             let state=app.state::<AppState>();

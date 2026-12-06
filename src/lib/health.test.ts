@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildQueue, day, issuesByPath, oldDuplicateCopies, shownPath } from './health'
+import { buildQueue, day, issuesByPath, oldDuplicateCopies, shownPath, familyTone } from './health'
 
 describe('issuesByPath', () => {
   it('marca cada caminho com o tipo de aviso', () => {
@@ -55,5 +55,14 @@ describe('datas e caminhos da Saúde', () => {
     expect(shownPath(String.raw`\\?\G:\Fontes\a.ttf`)).toBe(String.raw`G:\Fontes\a.ttf`)
     expect(shownPath(String.raw`\\?\UNC\srv\x\a.ttf`)).toBe(String.raw`\\srv\x\a.ttf`)
     expect(shownPath(String.raw`C:\a.ttf`)).toBe(String.raw`C:\a.ttf`)
+  })
+})
+
+describe('familyTone', () => {
+  it('vinho vence conflito; sem aviso não pinta', () => {
+    expect(familyTone([undefined, 'conflict'])).toBe('conflict')
+    expect(familyTone(['conflict', 'corrupt'])).toBe('broken')
+    expect(familyTone(['missing'])).toBe('broken')
+    expect(familyTone(['duplicate', undefined])).toBeNull()
   })
 })

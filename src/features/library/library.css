@@ -38,11 +38,19 @@
 /* Linha (lista e pôster): nome em cima, prévia editável embaixo, favoritar e ativar à direita */
 .lib-row {
   position: absolute; left: 0; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 14px;
-  padding: 0 24px 0 32px; cursor: default; transition: background var(--transition-fast);
+  padding: 0 24px 0 var(--page-x); cursor: default; transition: background var(--transition-fast);
   box-shadow: inset 0 -1px 0 var(--line);
 }
 .lib-row:hover { background: var(--color-bg-hover); }
 .lib-row[aria-selected='true'] { background: var(--color-bg-selected); box-shadow: inset 2px 0 0 var(--color-accent), inset 0 -1px 0 var(--line); }
+.lib-row--conflict { background: var(--color-conflict-muted); box-shadow: inset 3px 0 0 var(--color-conflict), inset 0 -1px 0 var(--line); }
+.lib-row--broken { background: var(--color-broken-muted); box-shadow: inset 3px 0 0 var(--color-broken), inset 0 -1px 0 var(--line); }
+.lib-row--broken .lib-row__name > span:first-child { color: var(--color-broken); }
+.lib-row--broken .lib-row__preview { opacity: 0.6; }
+.lib-row--conflict .health-dot { color: var(--color-conflict); }
+.lib-row--conflict[aria-selected='true'] { background: var(--color-bg-selected); }
+.lib-row--broken .health-dot { color: var(--color-broken); }
+.lib-row--broken[aria-selected='true'] { background: var(--color-bg-selected); }
 .lib-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .lib-row__name { display: flex; align-items: baseline; gap: 10px; font-weight: 600; color: var(--color-fg); font-size: var(--text-sm); min-width: 0; }
 .lib-row__name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -93,7 +101,7 @@
 
 /* Painel lateral da família */
 .fam-panel { display: flex; flex-direction: column; height: 100%; }
-.fam-panel__head { display: flex; align-items: flex-start; gap: var(--space-2); padding: 24px 20px 0; }
+.fam-panel__head { display: flex; align-items: flex-start; gap: var(--space-2); padding: 24px var(--sheet-x) 0; }
 .fam-panel__title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .fam-panel__title h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .fam-panel__title span { font-size: var(--text-xs); color: var(--color-fg-subtle); }
@@ -101,7 +109,7 @@
 .fam-tabs { display: flex; margin: 0 20px; padding: 3px; border-radius: 10px; background: var(--color-bg-hover); }
 .fam-tabs button { flex: 1; height: 30px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: var(--text-sm); color: var(--color-fg-muted); cursor: pointer; }
 .fam-tabs button[aria-selected='true'] { background: var(--color-bg-elevated); color: var(--color-fg); font-weight: 600; box-shadow: var(--shadow-sm); }
-.fam-panel__body { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: var(--space-5); }
+.fam-panel__body { flex: 1; overflow-y: auto; padding: 16px var(--sheet-x) 24px; display: flex; flex-direction: column; gap: var(--space-5); }
 .fam-link { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: var(--text-sm); color: var(--color-accent-text); cursor: pointer; }
 .fam-link:hover { text-decoration: underline; }
 .fam-glyphs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; transition: opacity 150ms ease; }
@@ -233,7 +241,7 @@
 .lib-menu__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-menu__sub { position: relative; }
 .lib-menu--sub { position: absolute; left: calc(100% + 4px); top: -6px; max-height: min(320px, calc(100vh - 16px)); overflow-y: auto; animation: none; }
-.lib-title { display: flex; align-items: baseline; gap: 12px; padding: 24px 32px 12px; flex-shrink: 0; }
+.lib-title { display: flex; align-items: baseline; gap: 12px; padding: 24px var(--page-x) 12px; flex-shrink: 0; }
 .lib-title h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }
 .lib-title .num { font-size: 12px; }
 .lib-title__clear { align-self: center; display: flex; padding: 4px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--color-fg-muted); cursor: pointer; }
@@ -241,3 +249,8 @@
 .health-dot { display: inline-flex; align-items: center; gap: 5px; border: 0; padding: 0; background: transparent; font: inherit; font-size: 11px; color: var(--status-warn); cursor: pointer; }
 .health-dot::before { content: ''; width: 6px; height: 6px; border-radius: 3px; background: currentColor; }
 .health-dot:hover { text-decoration: underline; }
+
+/* Grade: mesmo tom da lista para conflito e arquivo com erro */
+.lib-card--conflict { background: var(--color-conflict-muted); box-shadow: inset 0 0 0 1px var(--color-conflict); }
+.lib-card--broken { background: var(--color-broken-muted); box-shadow: inset 0 0 0 1px var(--color-broken); }
+.lib-card--broken .lib-card__aa { opacity: 0.6; }

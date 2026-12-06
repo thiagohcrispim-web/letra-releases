@@ -1,6 +1,6 @@
 /* Aba MCP. */
 /* A página inteira rola (a base .page esconde o que passa da altura). */
-.page.mcp { overflow-y: auto; padding: 24px 48px 64px; }
+.page.mcp { overflow-y: auto; padding: 24px var(--page-x) 64px; }
 .mcp { display: flex; flex-direction: column; gap: 8px; }
 .mcp > * { max-width: 980px; }
 .mcp h1 { margin: 0; }

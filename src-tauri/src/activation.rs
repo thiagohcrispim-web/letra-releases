@@ -449,7 +449,11 @@ mod tests {
             );
             let _ = DeleteDC(dc);
         }
-        assert_eq!(visible, expected == "1");
+        assert_eq!(
+            visible,
+            expected == "1",
+            "LetraProbe9F32C1 visível={visible}, esperado={expected}"
+        );
     }
 
     fn probe(expected: bool) {
@@ -481,7 +485,16 @@ mod tests {
             }
             Ok(())
         }).await?;
-        probe(false);
+        // Se a fonte de teste já está visível, outro processo a ativou (normalmente o Letra
+        // aberto com tests/fonts na biblioteca). Avisa em vez de falhar sem explicação.
+        let before = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "activation::tests::probe_child", "--nocapture"])
+            .env("LETRA_PROBE_EXPECTED", "0")
+            .output()?;
+        assert!(
+            before.status.success(),
+            "A fonte de teste LetraProbe9F32C1 já está ativa em outro processo. Feche o Letra (ou tire a pasta tests/fonts da biblioteca) e rode de novo."
+        );
         let manager = ActivationManager::new();
         // Falha do banco precisa desfazer o registro no Windows.
         assert!(manager.activate_face(&db, 999, &path_string).await.is_err());

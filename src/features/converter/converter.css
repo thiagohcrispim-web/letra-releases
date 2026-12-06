@@ -1,5 +1,5 @@
 /* Conversor (v2): presets, área de soltar e tela de fim. Sem cartões com sombra. */
-.cv { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px 48px 48px; display: flex; flex-direction: column; gap: 32px; max-width: 960px; }
+.cv { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px var(--page-x) 48px; display: flex; flex-direction: column; gap: 32px; max-width: 960px; }
 .cv-head h1, .cv--done h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }
 .cv-head p { margin: 4px 0 0; font-size: 13px; color: var(--color-fg-muted); }
 .cv-cap { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-fg-subtle); margin-bottom: 12px; }

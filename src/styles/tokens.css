@@ -1,4 +1,6 @@
 :root {
+  --page-x: 32px;       /* margem lateral de todas as telas: alinha com a linha das abas */
+  --sheet-x: 24px;      /* margem interna de painéis e folhas */
   /* === Cores — Neutra quente + Laranja "Crispy" === */
   --color-bg: #fbfaf9;
   --color-bg-elevated: #ffffff;
@@ -28,6 +30,10 @@
 
   --color-warning: #8f5a00;
   --color-warning-muted: #fff8e6;
+  --color-conflict: #b8620f;      /* conflito: laranja queimado (seleção usa o laranja vivo) */
+  --color-conflict-muted: rgba(214, 120, 30, 0.09);
+  --color-broken: #8c1c2c;        /* corrompida/com erro: vinho */
+  --color-broken-muted: rgba(140, 28, 44, 0.08);
 
   /* === Tipografia === */
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -136,17 +142,6 @@
     --color-fg: #f5f3f0;
     --color-fg-muted: #a8a39e;
     --color-fg-subtle: #8f8a84;
-  --color-accent-hover: #f08d2a;
-  --color-accent-muted: #3d2f1a;
-  --color-accent-fg: #000000;
-  --color-accent-text: #e87d1a;
-  --color-danger: #e85d5d;
-  --color-danger-muted: #3d1a1a;
-  --color-success: #5ac46e;
-  --color-success-muted: #1a3d1f;
-  --color-warning: #e8b84d;
-  --color-warning-muted: #3d331a;
-
     --color-border: #2a2a2a;
     --color-border-strong: #333333;
 
@@ -165,6 +160,11 @@
 
     --color-warning: #e8b84d;
     --color-warning-muted: #3d331a;
+
+    --color-conflict: #e8913a;
+    --color-conflict-muted: rgba(232, 145, 58, 0.10);
+    --color-broken: #d0505f;
+    --color-broken-muted: rgba(160, 30, 50, 0.22);
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
@@ -192,6 +192,10 @@
   --color-success-muted: #e6f4e8;
   --color-warning: #8f5a00;
   --color-warning-muted: #fff8e6;
+  --color-conflict: #b8620f;      /* conflito: laranja queimado (seleção usa o laranja vivo) */
+  --color-conflict-muted: rgba(214, 120, 30, 0.09);
+  --color-broken: #8c1c2c;        /* corrompida/com erro: vinho */
+  --color-broken-muted: rgba(140, 28, 44, 0.08);
   --color-border: rgba(17, 17, 16, 0.06);
   --color-border-strong: #d8d4cf;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -211,6 +215,22 @@
   --color-fg-subtle: #8f8a84;
   --color-border: #2a2a2a;
   --color-border-strong: #333333;
+  --color-accent: #e87d1a;
+  --color-accent-hover: #f08d2a;
+  --color-accent-muted: #3d2f1a;
+  --color-accent-fg: #000000;
+  --color-accent-text: #e87d1a;
+  --color-danger: #e85d5d;
+  --color-danger-hover: #f07a7a;
+  --color-danger-muted: #3d1a1a;
+  --color-success: #5ac46e;
+  --color-success-muted: #1a3d1f;
+  --color-warning: #e8b84d;
+  --color-warning-muted: #3d331a;
+  --color-conflict: #e8913a;
+  --color-conflict-muted: rgba(232, 145, 58, 0.10);
+  --color-broken: #d0505f;
+  --color-broken-muted: rgba(160, 30, 50, 0.22);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
   --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.5), 0 4px 8px -4px rgba(0, 0, 0, 0.3);

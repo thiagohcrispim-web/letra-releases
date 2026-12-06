@@ -20,7 +20,8 @@ import { effectivePreviewText } from '@lib/phrases'
 import { AlsoOnline } from './AlsoOnline'
 import { Hint } from '@components/Hint'
 import { markHintSeen } from '@lib/hints'
-import { HEALTH_LABEL } from '@lib/health'
+import { HEALTH_LABEL, familyTone } from '@lib/health'
+import { CollectionTools, fontCss } from '@features/collections/CollectionTools'
 import './library.css'
 
 const CARD_MIN = 220
@@ -99,6 +100,21 @@ export function Library() {
     ro.observe(el)
     return () => ro.disconnect()
   }, [isEmpty])
+
+  // Velocidade da roda (Ajustes): lenta e rápida escalam o passo; normal deixa o navegador rolar.
+  const scrollSpeed = useStore((s) => s.scrollSpeed)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || scrollSpeed === 'normal') return
+    const factor = scrollSpeed === 'slow' ? 0.5 : 2
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.deltaY === 0) return
+      e.preventDefault()
+      el.scrollTop += e.deltaY * (e.deltaMode === 1 ? 40 : 1) * factor
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [isEmpty, scrollSpeed])
 
   const columns = viewMode === 'grid' ? Math.max(1, Math.floor((width - 32) / CARD_MIN)) : 1
   const collapsedSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups])
@@ -284,6 +300,11 @@ export function Library() {
                   {item('Converter…', () => sendToConverter(menu.ids), `${menu.ids.length}`)}
                   {item('Abrir no Studio', () => openInStudio(menu.ids))}
                   {menu.ids.length === 1 && item('+ Info', () => { setInfoId(menu.ids[0]); setMenu(null) }, 'I')}
+                  {menu.ids.length === 1 && item('Copiar CSS', () => {
+                    const face = families.flatMap((f) => f.faces).find((f) => f.id === menu.ids[0])
+                    if (face) navigator.clipboard.writeText(fontCss(face)).catch(console.error)
+                    setMenu(null)
+                  }, undefined, { title: 'font-family, font-weight e font-style desta fonte' })}
                   {item('Mostrar na pasta', () => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) })}
                   <span className="lib-menu__sep" aria-hidden="true" />
                   {item('Mover para a Lixeira…', () => {
@@ -308,6 +329,7 @@ export function Library() {
         count={filtered.length}
         active={activeFaceIds.size}
         onClear={(activeCollection || activeSmart) ? () => (activeSmart ? useStore.getState().applySmartCollection(null) : useStore.getState().showCollection(null)) : undefined}
+        tools={(activeCollection ?? activeSmart) ? <CollectionTools name={(activeCollection ?? activeSmart)!.name} families={filtered} /> : undefined}
       />}
 
       {selectedFamilies.length > 1 && (
@@ -439,6 +461,11 @@ function ActivationSwitch({ family }: { family: FamilyGroup }) {
   )
 }
 
+function useFamilyTone(family: FamilyGroup) {
+  const issues = useStore((s) => s.healthIssues)
+  return familyTone(family.faces.map((f) => issues[f.filePath]))
+}
+
 /** Selos de formato da família (OTF, TTF, Variável…), cada um com sua cor. */
 function FamilyBadges({ family }: { family: FamilyGroup }) {
   const formats = [...new Set(family.faces.map(displayFormat))]
@@ -485,8 +512,10 @@ interface RowProps {
 function FamilyRow({ family, poster, style, text, size, selected, onClick, onDragStart, onContextMenu }: RowProps) {
   const st = useFamilyState(family)
   const rep = representativeFace(family)
+  const tone = useFamilyTone(family)
+  const cls = ['lib-row', poster && 'lib-row--poster', tone && `lib-row--${tone}`].filter(Boolean).join(' ')
   return (
-    <div className={poster ? 'lib-row lib-row--poster' : 'lib-row'} style={style} role="option" aria-selected={selected} onClick={onClick}
+    <div className={cls} style={style} role="option" aria-selected={selected} onClick={onClick}
       draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
       <div className="lib-row__main">
         <div className="lib-row__name">
@@ -512,8 +541,9 @@ function FamilyCard({ family, selected, onClick, onDragStart, onContextMenu }: {
   family: FamilyGroup; selected: boolean; onClick: (e: MouseEvent) => void; onDragStart: (e: DragEvent) => void; onContextMenu: (e: MouseEvent) => void
 }) {
   const rep = representativeFace(family)
+  const tone = useFamilyTone(family)
   return (
-    <div className="lib-card" role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
+    <div className={tone ? `lib-card lib-card--${tone}` : 'lib-card'} role="gridcell" aria-selected={selected} onClick={onClick} draggable onDragStart={onDragStart} onContextMenu={onContextMenu}>
       <div className="lib-card__aa"><PreviewText faceId={rep.id} text="Aa" size={64} /></div>
       <div className="lib-card__foot">
         <span className="lib-card__name">
@@ -530,7 +560,7 @@ function FamilyCard({ family, selected, onClick, onDragStart, onContextMenu }: {
 }
 
 /** Título da vista atual (Todas, Ativas, uma coleção…) com os números em mono. */
-function ViewTitle({ name, count, active, onClear }: { name: string; count: number; active: number; onClear?: () => void }) {
+function ViewTitle({ name, count, active, onClear, tools }: { name: string; count: number; active: number; onClear?: () => void; tools?: ReactNode }) {
   return (
     <div className="lib-title">
       <h1>{name}</h1>
@@ -538,6 +568,7 @@ function ViewTitle({ name, count, active, onClear }: { name: string; count: numb
       {onClear && (
         <button type="button" className="lib-title__clear" aria-label="Voltar para a biblioteca inteira" onClick={onClear}><X size={14} /></button>
       )}
+      {tools}
     </div>
   )
 }
