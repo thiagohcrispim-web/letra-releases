@@ -48,20 +48,122 @@ pub fn expire_old(conn: &Connection) -> Result<()> {
 
 /// Nível de acesso: "read" (só ver, padrão) ou "propose" (também propor fontes novas).
 pub fn level(conn: &Connection) -> String {
-    setting(conn, KEY_LEVEL).filter(|l| l == "propose").unwrap_or_else(|| "read".into())
+    setting(conn, KEY_LEVEL).filter(|l| l == "propose" || l == "organize").unwrap_or_else(|| "read".into())
 }
 
 pub fn ensure_can_propose(conn: &Connection) -> Result<()> {
-    if level(conn) == "propose" { return Ok(()); }
+    if level(conn) != "read" { return Ok(()); }
     anyhow::bail!("O Letra está em \"Só ver\". Para propor fontes, a pessoa precisa escolher \"Ver e propor fontes\" na aba MCP.")
 }
 
 pub fn create_proposal(conn: &Connection, client: &str, kind: &str, face_id: i64, title: &str, payload: &serde_json::Value) -> Result<i64> {
-    if !matches!(kind, "copy" | "convert") { anyhow::bail!("Tipo de proposta inválido"); }
-    face_file(conn, face_id)?;
+    if !matches!(kind, "copy" | "convert" | "organize") { anyhow::bail!("Tipo de proposta inválido"); }
+    if kind != "organize" { face_file(conn, face_id)?; }
     conn.execute("INSERT INTO mcp_proposals (client, kind, face_id, title, payload) VALUES (?, ?, ?, ?, ?)",
         params![client, kind, face_id, title.chars().take(200).collect::<String>(), payload.to_string()])?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Letras do português como base + acento combinante (o mesmo par que o sidecar usa para compor).
+pub const PT_COMPOSITIONS: &[(char, char, char)] = &[
+    ('á','a','\u{301}'),('à','a','\u{300}'),('â','a','\u{302}'),('ã','a','\u{303}'),('ä','a','\u{308}'),
+    ('é','e','\u{301}'),('ê','e','\u{302}'),('è','e','\u{300}'),('í','i','\u{301}'),('ó','o','\u{301}'),
+    ('ô','o','\u{302}'),('õ','o','\u{303}'),('ú','u','\u{301}'),('ü','u','\u{308}'),('ç','c','\u{327}'),
+    ('Á','A','\u{301}'),('À','A','\u{300}'),('Â','A','\u{302}'),('Ã','A','\u{303}'),('Ä','A','\u{308}'),
+    ('É','E','\u{301}'),('Ê','E','\u{302}'),('È','E','\u{300}'),('Í','I','\u{301}'),('Ó','O','\u{301}'),
+    ('Ô','O','\u{302}'),('Õ','O','\u{303}'),('Ú','U','\u{301}'),('Ü','U','\u{308}'),('Ç','C','\u{327}'),
+];
+
+/// Formas soltas do mesmo acento (espelha MARK_ALIASES do sidecar).
+fn mark_present(mark: char, cps: &std::collections::HashSet<u32>) -> bool {
+    let alts: &[u32] = match mark as u32 { 0x301 => &[0xB4, 0x2CA], 0x300 => &[0x60, 0x2CB], 0x302 => &[0x2C6, 0x5E],
+        0x303 => &[0x2DC, 0x7E], 0x308 => &[0xA8], 0x327 => &[0xB8], _ => &[] };
+    cps.contains(&(mark as u32)) || alts.iter().any(|a| cps.contains(a))
+}
+
+/// Letras do português que faltam e se dá para compor (base e acento existem na fonte).
+pub fn missing_glyphs(codepoints: &[u32]) -> Vec<serde_json::Value> {
+    let cps: std::collections::HashSet<u32> = codepoints.iter().copied().collect();
+    PT_COMPOSITIONS.iter().filter(|(ch, _, _)| !cps.contains(&(*ch as u32))).map(|(ch, base, mark)| {
+        let has_base = cps.contains(&(*base as u32));
+        let has_mark = mark_present(*mark, &cps);
+        serde_json::json!({"character": ch.to_string(), "base": base.to_string(), "mark": mark.to_string(),
+            "composable": has_base && has_mark,
+            "why_not": if has_base && has_mark { serde_json::Value::Null } else if !has_base { "falta a letra base".into() } else { "falta o acento solto: desenhe com path".into() }})
+    }).collect()
+}
+
+pub fn ensure_can_organize(conn: &Connection) -> Result<()> {
+    if level(conn) == "organize" { return Ok(()); }
+    anyhow::bail!("Para propor coleções, tags e favoritos, a pessoa precisa escolher \"Ver, propor fontes e organizar\" na aba MCP.")
+}
+
+/// Operações de organização aceitas. Nunca ativa, nunca mexe em arquivo, nunca apaga coleção.
+const ORGANIZE_OPS: &[&str] = &["create_collection", "add_to_collection", "remove_from_collection", "add_tag", "remove_tag", "favorite", "unfavorite"];
+
+/// Confere e normaliza um pedido de organização: nomes limpos, faces que existem, no máximo 2000 faces.
+pub fn validate_organize(conn: &Connection, actions: &serde_json::Value) -> Result<serde_json::Value> {
+    let list = actions.as_array().ok_or_else(|| anyhow::anyhow!("actions precisa ser uma lista"))?;
+    if list.is_empty() || list.len() > 100 { anyhow::bail!("Mande de 1 a 100 ações"); }
+    let mut out = Vec::new();
+    let mut total = 0usize;
+    for a in list {
+        let op = a["op"].as_str().unwrap_or("");
+        if !ORGANIZE_OPS.contains(&op) { anyhow::bail!("Operação desconhecida: {op}. Use: {}", ORGANIZE_OPS.join(", ")); }
+        let name_key = match op { "add_tag" | "remove_tag" => Some("tag"), "favorite" | "unfavorite" => None, _ => Some("collection") };
+        let name = name_key.map(|k| a[k].as_str().unwrap_or("").trim().chars().take(80).collect::<String>());
+        if let (Some(k), Some(n)) = (name_key, &name) { if n.is_empty() { anyhow::bail!("{op} precisa de \"{k}\""); } }
+        let mut faces: Vec<i64> = a["face_ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+        faces.sort(); faces.dedup();
+        if op != "create_collection" && faces.is_empty() { anyhow::bail!("{op} precisa de face_ids"); }
+        for id in &faces {
+            let ok: i64 = conn.query_row("SELECT COUNT(*) FROM faces WHERE id = ?", params![id], |r| r.get(0))?;
+            if ok == 0 { anyhow::bail!("Fonte {id} não existe na biblioteca"); }
+        }
+        total += faces.len();
+        if total > 2000 { anyhow::bail!("No máximo 2000 fontes por pedido"); }
+        let mut v = serde_json::json!({ "op": op, "face_ids": faces });
+        if let (Some(k), Some(n)) = (name_key, name) { v[k] = n.into(); }
+        out.push(v);
+    }
+    Ok(serde_json::Value::Array(out))
+}
+
+/// Aplica a organização aprovada numa transação só (tudo ou nada). Coleções são achadas pelo nome
+/// e criadas se faltarem. Devolve um resumo em português.
+pub fn apply_organize(conn: &Connection, actions: &serde_json::Value) -> Result<String> {
+    let tx = conn.unchecked_transaction()?;
+    let (mut cols, mut added, mut removed) = (0, 0usize, 0usize);
+    let collection = |tx: &rusqlite::Transaction, name: &str, cols: &mut i32| -> Result<i64> {
+        if let Some(id) = tx.query_row("SELECT id FROM collections WHERE name = ? COLLATE NOCASE", params![name], |r| r.get(0)).optional()? { return Ok(id); }
+        tx.execute("INSERT INTO collections (name) VALUES (?)", params![name])?;
+        *cols += 1;
+        Ok(tx.last_insert_rowid())
+    };
+    let tag = |tx: &rusqlite::Transaction, name: &str| -> Result<i64> {
+        tx.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", params![name])?;
+        Ok(tx.query_row("SELECT id FROM tags WHERE name = ?", params![name], |r| r.get(0))?)
+    };
+    for a in actions.as_array().into_iter().flatten() {
+        let faces: Vec<i64> = a["face_ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+        let name = a["collection"].as_str().or(a["tag"].as_str()).unwrap_or("");
+        match a["op"].as_str().unwrap_or("") {
+            "create_collection" => { collection(&tx, name, &mut cols)?; }
+            "add_to_collection" => { let c = collection(&tx, name, &mut cols)?;
+                for f in faces { added += tx.execute("INSERT OR IGNORE INTO collection_faces (collection_id, face_id) VALUES (?, ?)", params![c, f])?; } }
+            "remove_from_collection" => { let c = collection(&tx, name, &mut cols)?;
+                for f in faces { removed += tx.execute("DELETE FROM collection_faces WHERE collection_id = ? AND face_id = ?", params![c, f])?; } }
+            "add_tag" => { let t = tag(&tx, name)?;
+                for f in faces { added += tx.execute("INSERT OR IGNORE INTO face_tags (face_id, tag_id) VALUES (?, ?)", params![f, t])?; } }
+            "remove_tag" => { let t = tag(&tx, name)?;
+                for f in faces { removed += tx.execute("DELETE FROM face_tags WHERE face_id = ? AND tag_id = ?", params![f, t])?; } }
+            "favorite" => for f in faces { added += tx.execute("INSERT OR IGNORE INTO favorites (face_id) VALUES (?)", params![f])?; },
+            "unfavorite" => for f in faces { removed += tx.execute("DELETE FROM favorites WHERE face_id = ?", params![f])?; },
+            other => anyhow::bail!("Operação desconhecida: {other}"),
+        }
+    }
+    tx.commit()?;
+    Ok(format!("{cols} coleção(ões) nova(s), {added} inclusão(ões), {removed} remoção(ões)"))
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -308,6 +410,38 @@ mod tests {
         }
         c.execute("INSERT INTO activations (face_id) VALUES (2)", []).unwrap();
         c
+    }
+
+    #[test]
+    fn faltantes_e_composicao() {
+        let cps: Vec<u32> = "aAcC~".chars().map(|c| c as u32).collect();
+        let m = missing_glyphs(&cps);
+        let til = m.iter().find(|x| x["character"] == "ã").unwrap();
+        assert_eq!(til["composable"], true);
+        let agudo = m.iter().find(|x| x["character"] == "á").unwrap();
+        assert_eq!(agudo["composable"], false);
+        assert!(m.iter().all(|x| x["character"] != "a"));
+    }
+
+    #[test]
+    fn organizar_numa_transacao() {
+        let c = db();
+        let bad = validate_organize(&c, &serde_json::json!([{"op": "activate", "face_ids": [1]}]));
+        assert!(bad.is_err());
+        assert!(validate_organize(&c, &serde_json::json!([{"op": "add_tag", "tag": "x", "face_ids": [99]}])).is_err());
+        let ok = validate_organize(&c, &serde_json::json!([
+            {"op": "add_to_collection", "collection": " Cliente X ", "face_ids": [1, 2, 1]},
+            {"op": "add_tag", "tag": "títulos", "face_ids": [2]},
+            {"op": "favorite", "face_ids": [1]}])).unwrap();
+        let r = apply_organize(&c, &ok).unwrap();
+        assert!(r.starts_with("1 coleção"), "{r}");
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM collection_faces cf JOIN collections co ON co.id = cf.collection_id WHERE co.name = 'Cliente X'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        let t: i64 = c.query_row("SELECT COUNT(*) FROM face_tags", [], |r| r.get(0)).unwrap();
+        assert_eq!(t, 1);
+        // Ativação nunca muda.
+        let a: i64 = c.query_row("SELECT COUNT(*) FROM activations", [], |r| r.get(0)).unwrap();
+        assert_eq!(a, 1);
     }
 
     #[test]

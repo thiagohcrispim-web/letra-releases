@@ -99,9 +99,81 @@ struct CopyArgs {
     /// Glifos com desenho novo (no máximo 60).
     #[serde(default)]
     glyph_edits: Vec<GlyphEdit>,
+    /// Kerning: pares com o valor FINAL desejado (ex.: A + V = -80). O kerning existente é mantido;
+    /// leia antes com kerning_pairs. No máximo 500 pares.
+    #[serde(default)]
+    kerning: Vec<KernPair>,
+    /// Espaçamento lateral por glifo (lsb/rsb ou advance), em unidades da fonte. No máximo 200.
+    #[serde(default)]
+    spacing: Vec<SpacingItem>,
+    /// Letras novas compostas (ex.: "ã" = "a" + "\u0303"). Veja missing_glyphs. No máximo 60.
+    #[serde(default)]
+    composites: Vec<Composite>,
     /// Formato da cópia: "original" (OTF/TTF, padrão), "woff2" ou "woff".
     #[serde(default)]
     format: Option<String>,
+}
+
+#[derive(Deserialize, serde::Serialize, schemars::JsonSchema)]
+struct KernPair {
+    /// Caractere (ex.: "A") ou nome do glifo à esquerda.
+    left: String,
+    /// Caractere ou nome do glifo à direita.
+    right: String,
+    /// Valor final do par, em unidades da fonte (negativo aproxima).
+    value: i32,
+}
+
+#[derive(Deserialize, serde::Serialize, schemars::JsonSchema)]
+struct SpacingItem {
+    /// Caractere ou nome do glifo.
+    glyph: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lsb: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rsb: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advance: Option<i32>,
+}
+
+#[derive(Deserialize, serde::Serialize, schemars::JsonSchema)]
+struct Composite {
+    /// Letra nova (ex.: "ã").
+    character: String,
+    /// Letra base (ex.: "a"). Use com mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    /// Acento combinante (ex.: "\u0303"); a forma solta (~) também serve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<String>,
+    /// Ajuste do acento, em unidades da fonte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dx: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dy: Option<i32>,
+    /// Ou um desenho próprio em SVG path (y para cima) com advance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advance: Option<i32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct KernReadArgs {
+    /// face_id da fonte.
+    face_id: i64,
+    /// Só estes caracteres (ex.: "AVTWYo"). Vazio = letras básicas.
+    #[serde(default)]
+    characters: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct OrganizeArgs {
+    /// Explique em português o que muda e por quê.
+    summary: String,
+    /// Ações, em ordem: {op, collection|tag, face_ids}. op: create_collection, add_to_collection,
+    /// remove_from_collection, add_tag, remove_tag, favorite, unfavorite. Coleções são achadas pelo nome.
+    actions: Value,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -238,8 +310,20 @@ impl Letra {
         self.run("propose_font_copy", args, |c| {
             mcp_core::ensure_can_propose(c)?;
             if a.summary.trim().is_empty() { anyhow::bail!("Escreva um summary explicando a mudança"); }
-            if a.names.is_empty() && a.metrics.is_empty() && a.glyph_edits.is_empty() { anyhow::bail!("Nada para mudar: informe names, metrics ou glyph_edits"); }
+            if a.names.is_empty() && a.metrics.is_empty() && a.glyph_edits.is_empty() && a.kerning.is_empty() && a.spacing.is_empty() && a.composites.is_empty() {
+                anyhow::bail!("Nada para mudar: informe names, metrics, glyph_edits, kerning, spacing ou composites");
+            }
             if a.glyph_edits.len() > 60 { anyhow::bail!("No máximo 60 glifos por proposta"); }
+            if a.kerning.len() > 500 { anyhow::bail!("No máximo 500 pares de kerning"); }
+            if a.spacing.len() > 200 { anyhow::bail!("No máximo 200 ajustes de espaçamento"); }
+            if a.composites.len() > 60 { anyhow::bail!("No máximo 60 letras compostas"); }
+            for k in &a.kerning { if k.value.abs() > 2000 { anyhow::bail!("Kerning {}{} fora do razoável", k.left, k.right); } }
+            for cp in &a.composites {
+                if cp.character.chars().count() != 1 { anyhow::bail!("composites: character deve ser uma letra só"); }
+                let by_mark = cp.base.is_some() && cp.mark.is_some();
+                let by_path = cp.path.as_ref().is_some_and(|p| !p.is_empty() && p.len() <= 50_000) && cp.advance.is_some();
+                if !by_mark && !by_path { anyhow::bail!("composites: informe base + mark, ou path + advance"); }
+            }
             let format = a.format.clone().unwrap_or_else(|| "original".into());
             if !matches!(format.as_str(), "original" | "woff" | "woff2") { anyhow::bail!("format deve ser original, woff ou woff2"); }
             let mut edits = Vec::new();
@@ -249,11 +333,47 @@ impl Letra {
                 if g.path.len() > 50_000 { anyhow::bail!("Contorno grande demais"); }
                 edits.push(json!({"unicode": unicode, "glyph_id": g.glyph_name.clone().unwrap_or_default(), "path_data": g.path, "advance_width": g.advance}));
             }
-            let payload = json!({"summary": a.summary, "format": format, "changes": {"names": a.names, "metrics": a.metrics}, "glyph_edits": edits});
+            let payload = json!({"summary": a.summary, "format": format, "changes": {"names": a.names, "metrics": a.metrics}, "glyph_edits": edits,
+                "kerning": a.kerning, "spacing": a.spacing, "composites": a.composites});
             let title = a.names.get("family").and_then(|v| v.as_str()).map(String::from)
                 .unwrap_or_else(|| mcp_core::face_file(c, a.face_id).map(|f| format!("Cópia de {}", f.2)).unwrap_or_default());
             let id = mcp_core::create_proposal(c, &self.client, "copy", a.face_id, &title, &payload)?;
             Ok((format!("Proposta {id} criada: \"{title}\". Aguarde a pessoa aprovar no Letra (aba MCP) e consulte proposal_status com proposal_id {id}."), format!("proposta {id}: {title}")))
+        })
+    }
+
+    #[tool(description = "Kerning e espaçamento lateral (lsb/rsb/advance) de uma fonte, lidos do GPOS e da tabela kern. Leia antes de propor kerning ou spacing em propose_font_copy.")]
+    fn kerning_pairs(&self, Parameters(a): Parameters<KernReadArgs>) -> String {
+        self.run("kerning_pairs", json!({"face_id": a.face_id, "characters": a.characters}), |c| {
+            let (path, index, name) = mcp_core::face_file(c, a.face_id)?;
+            let chars: String = a.characters.chars().take(80).collect();
+            let out = Self::sidecar("font-spacing", json!({"source_font": path, "index": index, "characters": chars, "limit": 500}))?;
+            let n = out["kerning"].as_array().map_or(0, |v| v.len());
+            Ok((pretty(&out), format!("{name}: {n} pares")))
+        })
+    }
+
+    #[tool(description = "Letras do português que faltam na fonte e se dá para compor (letra base + acento já existentes). Use o resultado em composites de propose_font_copy.")]
+    fn missing_glyphs(&self, Parameters(a): Parameters<FaceArgs>) -> String {
+        self.run("missing_glyphs", json!({"face_id": a.face_id}), |c| {
+            let (path, index, name) = mcp_core::face_file(c, a.face_id)?;
+            let bytes = std::fs::read(&path)?;
+            let d = glyphs::font_details(&bytes, index).map_err(anyhow::Error::msg)?;
+            let m = mcp_core::missing_glyphs(&d.codepoints);
+            let n = m.len();
+            Ok((pretty(&json!({"font": name, "missing": m})), format!("{name}: faltam {n}")))
+        })
+    }
+
+    #[tool(description = "Propõe organizar a biblioteca: criar coleções, pôr e tirar fontes de coleções, pôr e tirar tags, favoritar. Nunca ativa fontes nem mexe em arquivos. A pessoa aprova no Letra. Exige o nível \"Ver, propor fontes e organizar\".")]
+    fn propose_organize(&self, Parameters(a): Parameters<OrganizeArgs>) -> String {
+        self.run("propose_organize", json!({"actions": a.actions}), |c| {
+            mcp_core::ensure_can_organize(c)?;
+            if a.summary.trim().is_empty() { anyhow::bail!("Escreva um summary explicando a mudança"); }
+            let actions = mcp_core::validate_organize(c, &a.actions)?;
+            let title: String = a.summary.trim().chars().take(80).collect();
+            let id = mcp_core::create_proposal(c, &self.client, "organize", 0, &title, &json!({"summary": a.summary, "actions": actions}))?;
+            Ok((format!("Proposta {id} criada. Aguarde a pessoa aprovar no Letra (aba MCP) e consulte proposal_status."), format!("proposta {id}: organizar")))
         })
     }
 
@@ -287,7 +407,7 @@ impl ServerHandler for Letra {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("letra", env!("CARGO_PKG_VERSION")))
-            .with_instructions("Letra: biblioteca de fontes do usuário no Windows. Comece por library_summary ou library_search para achar o face_id. Para criar fontes use propose_font_copy ou convert_font: a pessoa aprova no Letra e só então a cópia é gerada (o original nunca muda). Antes de editar glifos, leia o desenho atual com glyph_outlines. Nunca diga que a fonte foi criada antes de proposal_status dizer approved.")
+            .with_instructions("Letra: biblioteca de fontes do usuário no Windows. Comece por library_summary ou library_search para achar o face_id. Para criar fontes use propose_font_copy ou convert_font: a pessoa aprova no Letra e só então a cópia é gerada (o original nunca muda). Antes de editar glifos, leia o desenho atual com glyph_outlines; antes de kerning, leia kerning_pairs; para acentos que faltam, use missing_glyphs e composites. Para coleções, tags e favoritos use propose_organize. Nunca diga que a fonte foi criada antes de proposal_status dizer approved.")
     }
 }
 

@@ -17,7 +17,7 @@ const LEVEL_KEY = 'mcp_level'
 /** Aba MCP: deixar Claude, Codex ou Gemini consultarem as fontes do Letra. Fase M1: só leitura. */
 export function McpPage() {
   const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [level, setLevel] = useState<'read' | 'propose'>('read')
+  const [level, setLevel] = useState<'read' | 'propose' | 'organize'>('read')
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [showDone, setShowDone] = useState(false)
   const [state, setState] = useState<McpState | null>(null)
@@ -31,7 +31,7 @@ export function McpPage() {
   }, [])
 
   useEffect(() => {
-    invokeSafe<Record<string, string>>(COMMANDS.get_settings).then((s) => { setEnabled(s[ENABLED_KEY] === 'true'); setLevel(s[LEVEL_KEY] === 'propose' ? 'propose' : 'read') }).catch(() => setEnabled(false))
+    invokeSafe<Record<string, string>>(COMMANDS.get_settings).then((s) => { setEnabled(s[ENABLED_KEY] === 'true'); setLevel(s[LEVEL_KEY] === 'propose' || s[LEVEL_KEY] === 'organize' ? s[LEVEL_KEY] as 'propose' | 'organize' : 'read') }).catch(() => setEnabled(false))
     refresh()
     // Registro ao vivo enquanto a aba está aberta.
     const load = () => {
@@ -49,7 +49,7 @@ export function McpPage() {
     setEnabled(next)
   }
 
-  const changeLevel = async (next: 'read' | 'propose') => {
+  const changeLevel = async (next: 'read' | 'propose' | 'organize') => {
     await invokeSafe(COMMANDS.set_setting, { key: LEVEL_KEY, value: next })
     setLevel(next)
   }
@@ -79,7 +79,7 @@ export function McpPage() {
         <div>
           <h2>Permitir que IAs acessem o Letra</h2>
           <p className="mcp-muted">
-            A IA nunca altera, ativa ou apaga suas fontes. No máximo propõe cópias novas, que só são geradas quando você aprova. Desligado, toda pergunta é recusada.
+            A IA nunca altera, ativa ou apaga suas fontes. No máximo propõe cópias novas ou uma organização, que só acontecem quando você aprova. Desligado, toda pergunta é recusada.
           </p>
         </div>
         <button type="button" role="switch" aria-checked={!!enabled} aria-label="Permitir que IAs acessem o Letra"
@@ -95,7 +95,10 @@ export function McpPage() {
             <strong>Só ver</strong><span>Busca e lê fontes. Não cria nada.</span>
           </button>
           <button type="button" role="radio" aria-checked={level === 'propose'} onClick={() => changeLevel('propose').catch(console.error)}>
-            <strong>Ver e propor fontes</strong><span>Também propõe cópias e conversões. Nada é gerado sem você aprovar aqui.</span>
+            <strong>Ver e propor fontes</strong><span>Também propõe cópias (kerning, acentos, métricas) e conversões. Nada é gerado sem você aprovar aqui.</span>
+          </button>
+          <button type="button" role="radio" aria-checked={level === 'organize'} onClick={() => changeLevel('organize').catch(console.error)}>
+            <strong>Ver, propor fontes e organizar</strong><span>Também propõe coleções, tags e favoritos. Nunca ativa nem apaga.</span>
           </button>
         </div>
       </section>

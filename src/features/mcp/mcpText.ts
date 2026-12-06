@@ -19,6 +19,9 @@ export const TOOLS: Record<string, string> = {
   propose_font_copy: 'Propor uma cópia com nomes, métricas ou glifos novos',
   convert_font: 'Propor uma conversão (WOFF2, WOFF, OTF/TTF)',
   proposal_status: 'Ver se você aprovou',
+  kerning_pairs: 'Ler kerning e espaçamento',
+  missing_glyphs: 'Ver letras com acento que faltam',
+  propose_organize: 'Propor coleções, tags e favoritos',
 }
 
 export const toolLabel = (t: string) => TOOLS[t] ?? t
@@ -31,4 +34,6 @@ export const EXAMPLES = [
   'Tem fonte duplicada ou com erro na minha biblioteca?',
   'Crie uma cópia da Inter chamada “Inter Livro” com entrelinha maior.',
   'Gere a Lora em WOFF2 para o site.',
+  'Ajuste o kerning de AV, To e Ta na minha fonte de título e componha o ã e o õ que faltam.',
+  'Crie a coleção “Cliente X” com as sans que têm todos os acentos e marque com a tag títulos.',
 ]

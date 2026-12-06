@@ -142,7 +142,11 @@ npm run lint                                      # 0 erros esperados
 - MCP fase M2 (feito, falta testar com IA real): nível "Ver e propor fontes" (setting mcp_level=propose),
   ferramentas propose_font_copy / convert_font / proposal_status, tabela mcp_proposals, cartões com antes e depois
   na aba MCP e contador na aba. Aprovar gera a cópia em Documentos\Letra – Editadas (sidecar font-info-save com
-  glyph_edits). Próxima: M3 (kerning, glifos compostos, organizar coleções/tags).
+  glyph_edits).
+- MCP fase M3 (feito, falta testar com IA real): kerning_pairs (leitura via sidecar font-spacing), kerning/spacing/composites
+  em propose_font_copy (até 500 pares; kerning novo vai num lookup próprio, o existente fica), missing_glyphs (acentos do
+  pt que dá para compor), nível "Ver, propor fontes e organizar" (mcp_level=organize) com propose_organize (coleções,
+  tags, favoritos; aplicado numa transação; nunca ativa nem mexe em arquivo). Cartões com antes/depois do kerning.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

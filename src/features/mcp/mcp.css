@@ -54,7 +54,7 @@
 .mcp-checks li.is-bad > span { background: var(--color-danger); color: #ffffff; }
 .mcp-checks strong { font-size: 13px; }
 .mcp-checks p { margin: 2px 0 0; font-size: 12.5px; color: var(--color-fg-muted); overflow-wrap: anywhere; }
-.mcp-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; max-width: 720px; }
+.mcp-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; max-width: 980px; }
 .mcp-seg button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 14px; border-radius: var(--r-md); text-align: left; box-shadow: inset 0 0 0 1px var(--line); }
 .mcp-seg button span { font-size: 12px; color: var(--color-fg-muted); line-height: 1.4; }
 .mcp-seg button[aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--color-accent); }
@@ -80,3 +80,16 @@
 .mcp-prop__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mcp-warn { margin: 0; font-size: 12.5px; color: var(--status-warn); }
 .mcp-link { align-self: flex-start; margin-top: 10px; font-size: 13px; text-decoration: underline; text-underline-offset: 2px; color: var(--color-fg-muted); }
+
+/* M3: kerning, letras compostas, organização */
+.mcp-kern { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 16px; align-items: center; }
+.mcp-kern__head { font-size: 11px; color: var(--color-fg-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.mcp-kern__after { display: block; font-size: 40px; line-height: 1.2; white-space: nowrap; font-kerning: none; }
+.mcp-kern__pairs { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcp-kern__pairs span { padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; }
+.mcp-comp { display: flex; flex-wrap: wrap; gap: 14px; }
+.mcp-comp figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 72px; }
+.mcp-comp figcaption { font-size: 12px; color: var(--color-fg-muted); }
+.mcp-org { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.mcp-org li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.mcp-org li span:last-child { margin-left: auto; color: var(--color-fg-muted); }

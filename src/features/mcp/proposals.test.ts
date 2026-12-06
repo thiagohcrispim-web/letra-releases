@@ -24,3 +24,16 @@ describe('propostas', () => {
     expect(resultFiles({ ...p(), result: 'Recusada' })).toEqual([])
   })
 })
+
+describe('M3', () => {
+  it('palavras de teste incluem os pares propostos', async () => {
+    const { kernWords, kernSpans, organizeRows } = await import('./proposals')
+    const pairs = [{ left: 'A', right: 'V', value: -80 }]
+    expect(kernWords(pairs)[0]).toBe('AV')
+    expect(kernWords([])).toEqual(['AVATAR', 'Tô', 'café'])
+    const spans = kernSpans('AVA', pairs, 1000)
+    expect(spans[0].em).toBeCloseTo(-0.08)
+    expect(spans[1].em).toBe(0)
+    expect(organizeRows([{ op: 'add_tag', tag: 'títulos', face_ids: [1, 2] }])[0]).toEqual({ label: 'Pôr a tag', target: 'títulos', count: 2 })
+  })
+})

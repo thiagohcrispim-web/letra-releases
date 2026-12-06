@@ -777,8 +777,12 @@ def font_info_save(args):
     data = json.loads(args.input)
     source = Path(data["source_font"])
     font = open_face(source, data.get("index", 0))
-    # Glifos antes das métricas: os contornos vêm nas unidades originais e escalam junto se o UPM mudar.
+    # Desenho, espaçamento, glifos novos e kerning antes das métricas: tudo vem nas unidades originais
+    # e escala junto se o UPM mudar.
     apply_glyph_edits(font, data.get("glyph_edits") or [])
+    apply_composites(font, data.get("composites") or [])
+    apply_spacing(font, data.get("spacing") or [])
+    apply_kerning(font, data.get("kerning") or [])
     apply_font_info(font, data.get("changes") or {})
     fmt = (data.get("format") or "original").lower()
     if fmt in ("woff", "woff2"):
@@ -795,6 +799,365 @@ def font_info_save(args):
         raise ValueError("O destino não pode ser o arquivo original")
     save_font_atomic(font, target)
     print(json.dumps({"output": str(target)}, ensure_ascii=False))
+
+
+# ============================================================
+# ESPAÇAMENTO, KERNING E GLIFOS COMPOSTOS (MCP fase M3)
+# ============================================================
+
+def _glyph_name(font, ref):
+    """Aceita caractere ("A"), código ("U+0041") ou nome de glifo ("A.alt")."""
+    if ref is None:
+        return None
+    ref = str(ref)
+    order = set(font.getGlyphOrder())
+    if ref in order:
+        return ref
+    cmap = font.getBestCmap() or {}
+    if ref.upper().startswith("U+"):
+        return cmap.get(int(ref[2:], 16))
+    if len(ref) == 1:
+        return cmap.get(ord(ref))
+    return None
+
+
+def _bounds(font, name):
+    from fontTools.pens.boundsPen import BoundsPen
+    gs = font.getGlyphSet()
+    pen = BoundsPen(gs)
+    gs[name].draw(pen)
+    return pen.bounds  # (xMin, yMin, xMax, yMax) ou None
+
+
+def _pair_value(subtable, left, right):
+    """Valor de kerning (XAdvance do 1º glifo) num subtable PairPos, ou None."""
+    if subtable.Format == 1:
+        cov = subtable.Coverage.glyphs
+        if left not in cov:
+            return None
+        ps = subtable.PairSet[cov.index(left)]
+        for rec in ps.PairValueRecord:
+            if rec.SecondGlyph == right:
+                return getattr(rec.Value1, "XAdvance", 0) or 0
+        return None
+    if subtable.Format == 2:
+        if left not in subtable.Coverage.glyphs:
+            return None
+        c1 = subtable.ClassDef1.classDefs.get(left, 0) if subtable.ClassDef1 else 0
+        c2 = subtable.ClassDef2.classDefs.get(right, 0) if subtable.ClassDef2 else 0
+        v = subtable.Class1Record[c1].Class2Record[c2].Value1
+        x = getattr(v, "XAdvance", 0) or 0 if v is not None else 0
+        return x if x else None
+    return None
+
+
+def _kern_subtables(font):
+    """Subtables PairPos usados pelo recurso kern (seguindo extensões)."""
+    if "GPOS" not in font or not getattr(font["GPOS"].table, "LookupList", None):
+        return []
+    gpos = font["GPOS"].table
+    idx = set()
+    for fr in gpos.FeatureList.FeatureRecord if gpos.FeatureList else []:
+        if fr.FeatureTag == "kern":
+            idx.update(fr.Feature.LookupListIndex)
+    out = []
+    for i in sorted(idx):
+        lk = gpos.LookupList.Lookup[i]
+        for st in lk.SubTable:
+            if lk.LookupType == 9:
+                st = st.ExtSubTable
+            if getattr(st, "LookupType", 2) == 2 or st.__class__.__name__ == "PairPos":
+                out.append(st)
+    return out
+
+
+def kern_value(font, left, right):
+    total, found = 0, False
+    for st in _kern_subtables(font):
+        v = _pair_value(st, left, right)
+        if v is not None:
+            total += v; found = True
+    if not found and "kern" in font:
+        for t in font["kern"].kernTables:
+            if hasattr(t, "kernTable") and (left, right) in t.kernTable:
+                return t.kernTable[(left, right)]
+    return total
+
+
+def list_kerning(font, limit=2000, only=None):
+    """Pares de kerning (só pares explícitos e classes expandidas até o limite)."""
+    pairs = {}
+    for st in _kern_subtables(font):
+        if st.Format == 1:
+            for left, ps in zip(st.Coverage.glyphs, st.PairSet):
+                for rec in ps.PairValueRecord:
+                    x = getattr(rec.Value1, "XAdvance", 0) or 0
+                    if x:
+                        pairs[(left, rec.SecondGlyph)] = pairs.get((left, rec.SecondGlyph), 0) + x
+        elif st.Format == 2:
+            c1d = st.ClassDef1.classDefs if st.ClassDef1 else {}
+            c2d = st.ClassDef2.classDefs if st.ClassDef2 else {}
+            by2 = {}
+            for g in font.getGlyphOrder():
+                by2.setdefault(c2d.get(g, 0), []).append(g)
+            for left in st.Coverage.glyphs:
+                row = st.Class1Record[c1d.get(left, 0)]
+                for c2, rec in enumerate(row.Class2Record):
+                    x = getattr(rec.Value1, "XAdvance", 0) or 0 if rec.Value1 is not None else 0
+                    if not x or c2 == 0:
+                        continue
+                    for right in by2.get(c2, []):
+                        pairs[(left, right)] = pairs.get((left, right), 0) + x
+                        if len(pairs) > limit * 4:
+                            break
+    if not pairs and "kern" in font:
+        for t in font["kern"].kernTables:
+            for k, v in getattr(t, "kernTable", {}).items():
+                pairs[k] = v
+    items = [(l, r, v) for (l, r), v in pairs.items() if not only or l in only or r in only]
+    items.sort(key=lambda x: abs(x[2]), reverse=True)
+    return items[:limit]
+
+
+def font_spacing(args):
+    """Espaçamento lateral e kerning de uma fonte (leitura)."""
+    data = json.loads(args.input)
+    font = open_face(data["source_font"], data.get("index", 0))
+    cmap = font.getBestCmap() or {}
+    rev = {}
+    for c, n in cmap.items():
+        rev.setdefault(n, c)
+    chars = data.get("characters") or ""
+    names = [n for n in (_glyph_name(font, ch) for ch in chars) if n]
+    only = set(names) or None
+    hmtx = font["hmtx"].metrics
+    side = []
+    for n in (names or [cmap[c] for c in sorted(cmap) if 0x20 < c < 0x7F]):
+        b = _bounds(font, n)
+        adv = hmtx[n][0]
+        side.append({"glyph": n, "char": chr(rev[n]) if n in rev else None, "advance": adv,
+                     "lsb": int(b[0]) if b else 0, "rsb": int(adv - b[2]) if b else adv})
+    label = lambda n: chr(rev[n]) if n in rev else n
+    kern = [{"left": label(l), "right": label(r), "value": v} for l, r, v in list_kerning(font, int(data.get("limit", 300)), only)]
+    print(json.dumps({"unitsPerEm": font["head"].unitsPerEm, "sidebearings": side, "kerning": kern,
+                      "has_gpos_kern": bool(_kern_subtables(font)), "has_kern_table": "kern" in font}, ensure_ascii=False))
+
+
+def _sort_features(gpos):
+    """FeatureRecords em ordem alfabética (exigido pela especificação), remapeando os índices das LangSys."""
+    recs = gpos.FeatureList.FeatureRecord
+    order = sorted(range(len(recs)), key=lambda i: recs[i].FeatureTag)
+    remap = {old: new for new, old in enumerate(order)}
+    gpos.FeatureList.FeatureRecord = [recs[i] for i in order]
+    for sr in gpos.ScriptList.ScriptRecord:
+        langs = [sr.Script.DefaultLangSys] + [l.LangSys for l in sr.Script.LangSysRecord]
+        for ls in langs:
+            if ls is not None:
+                ls.FeatureIndex = sorted(remap[i] for i in ls.FeatureIndex)
+
+
+def apply_kerning(font, pairs):
+    """Define o kerning final de cada par. Soma a diferença numa lookup nova; o kerning existente continua."""
+    if not pairs:
+        return 0
+    from fontTools.otlLib.builder import buildPairPosGlyphsSubtable, buildValue, buildLookup
+    deltas = {}
+    for p in pairs:
+        l, r = _glyph_name(font, p.get("left")), _glyph_name(font, p.get("right"))
+        if not l or not r:
+            raise ValueError(f"Par inválido: {p.get('left')!r} {p.get('right')!r} (glifo não existe)")
+        d = int(round(p["value"])) - kern_value(font, l, r)
+        if d:
+            deltas[(l, r)] = (buildValue({"XAdvance": d}), None)
+    if not deltas:
+        return 0
+    if "kern" in font:  # tabela antiga: alguns programas só leem esta
+        for t in font["kern"].kernTables:
+            if hasattr(t, "kernTable"):
+                for p in pairs:
+                    l, r = _glyph_name(font, p["left"]), _glyph_name(font, p["right"])
+                    t.kernTable[(l, r)] = int(round(p["value"]))
+    glyph_map = font.getReverseGlyphMap()
+    st = buildPairPosGlyphsSubtable(deltas, glyph_map)
+    lookup = buildLookup([st])
+    if "GPOS" not in font:
+        from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+        addOpenTypeFeaturesFromString(font, "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\n", tables=["GPOS"])
+        if "GPOS" not in font:
+            from fontTools.ttLib.tables import otTables as ot
+            t = newTable("GPOS"); t.table = ot.GPOS(); t.table.Version = 0x00010000
+            font["GPOS"] = t
+    gpos = font["GPOS"].table
+    from fontTools.ttLib.tables import otTables as ot
+    if getattr(gpos, "LookupList", None) is None:
+        gpos.LookupList = ot.LookupList(); gpos.LookupList.Lookup = []
+    if getattr(gpos, "FeatureList", None) is None:
+        gpos.FeatureList = ot.FeatureList(); gpos.FeatureList.FeatureRecord = []
+    if getattr(gpos, "ScriptList", None) is None or not gpos.ScriptList.ScriptRecord:
+        gpos.ScriptList = ot.ScriptList(); gpos.ScriptList.ScriptRecord = []
+        for tag in ("DFLT", "latn"):
+            sr = ot.ScriptRecord(); sr.ScriptTag = tag; sr.Script = ot.Script()
+            ls = ot.LangSys(); ls.ReqFeatureIndex = 0xFFFF; ls.FeatureIndex = []; ls.LookupOrder = None
+            sr.Script.DefaultLangSys = ls; sr.Script.LangSysRecord = []
+            gpos.ScriptList.ScriptRecord.append(sr)
+    gpos.LookupList.Lookup.append(lookup)
+    new_index = len(gpos.LookupList.Lookup) - 1
+    kern_recs = [fr for fr in gpos.FeatureList.FeatureRecord if fr.FeatureTag == "kern"]
+    if kern_recs:
+        for fr in kern_recs:
+            fr.Feature.LookupListIndex.append(new_index)
+    else:
+        fr = ot.FeatureRecord(); fr.FeatureTag = "kern"; fr.Feature = ot.Feature()
+        fr.Feature.FeatureParams = None; fr.Feature.LookupListIndex = [new_index]
+        gpos.FeatureList.FeatureRecord.append(fr)
+        fi = len(gpos.FeatureList.FeatureRecord) - 1
+        for sr in gpos.ScriptList.ScriptRecord:
+            for ls in [sr.Script.DefaultLangSys] + [l.LangSys for l in sr.Script.LangSysRecord]:
+                if ls is not None:
+                    ls.FeatureIndex.append(fi)
+        _sort_features(gpos)
+    return len(deltas)
+
+
+def _glyph_svg(font, name, dx=0, dy=0):
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+    gs = font.getGlyphSet()
+    pen = SVGPathPen(gs)
+    gs[name].draw(TransformPen(pen, (1, 0, 0, 1, dx, dy)))
+    return pen.getCommands()
+
+
+def _set_outline(font, name, path, advance):
+    if "CFF " in font:
+        set_cff_outline(font, name, path, advance)
+        lsb = cff_xmin(font, name)
+    else:
+        lsb = set_glyf_outline(font, name, path)
+    font["hmtx"].metrics[name] = (int(advance), lsb)
+
+
+def apply_spacing(font, items):
+    """Muda margens laterais: lsb move o desenho; rsb muda a largura. Nada mais no glifo muda."""
+    if not items:
+        return 0
+    if "fvar" in font:
+        raise ValueError("Fontes variáveis não podem ter o espaçamento editado nesta versão")
+    done = 0
+    for it in items:
+        name = _glyph_name(font, it.get("glyph"))
+        if not name:
+            raise ValueError(f"Glifo não existe: {it.get('glyph')!r}")
+        b = _bounds(font, name)
+        adv = font["hmtx"].metrics[name][0]
+        if not b:  # espaço: só a largura
+            if it.get("advance") is not None:
+                font["hmtx"].metrics[name] = (int(it["advance"]), 0); done += 1
+            continue
+        lsb = int(b[0]) if it.get("lsb") is None else int(it["lsb"])
+        rsb = int(adv - b[2]) if it.get("rsb") is None else int(it["rsb"])
+        dx = lsb - int(b[0])
+        width = int(round(b[2] - b[0]))
+        new_adv = lsb + width + rsb
+        if new_adv <= 0:
+            raise ValueError(f"Largura ficaria negativa em {name}")
+        _set_outline(font, name, _glyph_svg(font, name, dx, 0), new_adv)
+        done += 1
+    return done
+
+
+# Acentos: caractere combinante -> versões "soltas" que costumam existir nas fontes.
+MARK_ALIASES = {
+    0x0301: [0x00B4, 0x02CA], 0x0300: [0x0060, 0x02CB], 0x0302: [0x02C6, 0x005E], 0x0303: [0x02DC, 0x007E],
+    0x0308: [0x00A8], 0x0327: [0x00B8], 0x030A: [0x02DA], 0x030C: [0x02C7], 0x0304: [0x00AF, 0x02C9],
+}
+
+
+def _add_glyph(font, name, unicode_value):
+    """Cria um glifo vazio e liga ao caractere (TrueType e CFF)."""
+    order = list(font.getGlyphOrder())
+    if name in order:
+        raise ValueError(f"O glifo {name} já existe")
+    if "CFF " in font:
+        from fontTools.misc.psCharStrings import T2CharString
+        cff = font["CFF "].cff
+        top = cff.topDictIndex[0]
+        cs = top.CharStrings
+        if hasattr(top, "FDArray") and top.FDArray:
+            raise ValueError("Fontes CFF com CID não aceitam glifos novos nesta versão")
+        empty = T2CharString(program=[0, "endchar"], private=top.Private, globalSubrs=cff.GlobalSubrs)
+        if cs.charStringsAreIndexed:
+            cs.charStringsIndex.append(empty)
+            cs.charStrings[name] = len(cs.charStringsIndex) - 1
+        else:
+            cs.charStrings[name] = empty
+        top.charset.append(name)
+    else:
+        from fontTools.ttLib.tables._g_l_y_f import Glyph
+        font["glyf"].glyphs[name] = Glyph()
+    order.append(name)
+    font.setGlyphOrder(order)
+    if "glyf" in font:
+        font["glyf"].glyphOrder = order
+    font["hmtx"].metrics[name] = (0, 0)
+    if "vmtx" in font:
+        font["vmtx"].metrics[name] = (font["head"].unitsPerEm, 0)
+    for t in font["cmap"].tables:
+        if t.isUnicode() and (unicode_value <= 0xFFFF or t.format in (12, 13)):
+            t.cmap[unicode_value] = name
+    if "post" in font and font["post"].formatType == 2.0:
+        font["post"].extraNames = getattr(font["post"], "extraNames", [])
+
+
+def apply_composites(font, items):
+    """Monta glifos que faltam: base + acento, centralizado (ou com dx/dy dados). Usa desenho decomposto."""
+    if not items:
+        return []
+    if "fvar" in font:
+        raise ValueError("Fontes variáveis não aceitam glifos novos nesta versão")
+    from fontTools.agl import UV2AGL
+    cmap = font.getBestCmap() or {}
+    os2 = font["OS/2"] if "OS/2" in font else None
+    xh = getattr(os2, "sxHeight", 0) or 0
+    caph = getattr(os2, "sCapHeight", 0) or 0
+    made = []
+    for it in items:
+        target = it["character"]
+        cp = ord(target) if len(target) == 1 else int(str(target)[2:], 16)
+        if cp in cmap:
+            raise ValueError(f"A fonte já tem {chr(cp)}")
+        if it.get("path"):  # desenho próprio
+            name = UV2AGL.get(cp, f"uni{cp:04X}")
+            _add_glyph(font, name, cp)
+            _set_outline(font, name, it["path"], int(it.get("advance", 500)))
+            made.append(name); continue
+        base = _glyph_name(font, it.get("base"))
+        if not base:
+            raise ValueError(f"Base não existe na fonte: {it.get('base')!r}")
+        mark = _glyph_name(font, it.get("mark"))
+        if not mark and it.get("mark") and len(it["mark"]) == 1:
+            for alt in MARK_ALIASES.get(ord(it["mark"]), []):
+                if alt in cmap:
+                    mark = cmap[alt]; break
+        if not mark:
+            raise ValueError(f"Acento não existe na fonte: {it.get('mark')!r}")
+        bb, mb = _bounds(font, base), _bounds(font, mark)
+        if not bb or not mb:
+            raise ValueError("Base ou acento sem desenho")
+        dx = it.get("dx")
+        if dx is None:
+            dx = (bb[0] + bb[2]) / 2 - (mb[0] + mb[2]) / 2
+        dy = it.get("dy")
+        if dy is None:
+            below = mb[3] <= 0  # cedilha e afins ficam embaixo
+            upper = chr(cp).isupper()
+            dy = (caph - xh) if (upper and not below and caph and xh) else 0
+        name = UV2AGL.get(cp, f"uni{cp:04X}")
+        path = _glyph_svg(font, base) + " " + _glyph_svg(font, mark, dx, dy)
+        _add_glyph(font, name, cp)
+        _set_outline(font, name, path, font["hmtx"].metrics[base][0])
+        made.append(name)
+    return made
 
 
 def main():
@@ -839,6 +1202,10 @@ def main():
     p_fi_read = subparsers.add_parser("font-info", help="Ler a Font Info")
     p_fi_read.add_argument("--input", required=True)
     p_fi_read.set_defaults(func=font_info_read)
+
+    p_sp = subparsers.add_parser("font-spacing", help="Ler espaçamento e kerning")
+    p_sp.add_argument("--input", required=True)
+    p_sp.set_defaults(func=font_spacing)
 
     p_fi_save = subparsers.add_parser("font-info-save", help="Salvar cópia com Font Info nova")
     p_fi_save.add_argument("--input", required=True)
