@@ -233,3 +233,26 @@ END;
 INSERT INTO faces_fts(rowid,family,full_name,designer,foundry,postscript_name)
  SELECT id,family,full_name,designer,foundry,postscript_name FROM faces
  WHERE id NOT IN (SELECT rowid FROM faces_fts);
+
+-- Fase 12: sync por pasta (Google Drive). Estado de cada item sincronizado (presente/apagado + hora).
+CREATE TABLE IF NOT EXISTS sync_state (
+    atom TEXT PRIMARY KEY,
+    present INTEGER NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    ts INTEGER NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 1 -- 0 = a fonte ainda não está nesta biblioteca
+);
+CREATE TABLE IF NOT EXISTS sync_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+INSERT OR IGNORE INTO sync_meta (k, v) VALUES ('dirty', 0);
+CREATE TRIGGER IF NOT EXISTS sync_dirty_c_i AFTER INSERT ON collections BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_c_u AFTER UPDATE ON collections BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_c_d AFTER DELETE ON collections BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_cf_i AFTER INSERT ON collection_faces BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_cf_d AFTER DELETE ON collection_faces BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_t_i AFTER INSERT ON tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_t_u AFTER UPDATE ON tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_t_d AFTER DELETE ON tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_ft_i AFTER INSERT ON face_tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_ft_d AFTER DELETE ON face_tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_fav_i AFTER INSERT ON favorites BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+CREATE TRIGGER IF NOT EXISTS sync_dirty_fav_d AFTER DELETE ON favorites BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;

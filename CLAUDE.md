@@ -159,7 +159,14 @@ npm run lint                                      # 0 erros esperados
   (src/features/studio/KerningPanel.tsx + kerning.ts), tabela kern_edits, comandos studio_kerning /
   get_kern_edits / set_kern_edit; "Gerar fonte" manda o kerning ao sidecar (apply_kerning).
   Atenção: o dev usa src-tauri/target/debug/letra-tools.exe; depois de sidecar/build.ps1 copie o exe novo para lá.
-  Próximas: 12 Sync pelo Google Drive, 13 Fonte por imagem.
+- Fase 12 — Sync pelo Google Drive (feita; testada no app em 06/12/2026 simulando o 2º PC com um arquivo na pasta:
+  coleção recebida com a fonte certa pelo hash, apagada quando o outro apagou, tag criada aqui enviada):
+  src-tauri/src/sync.rs (um arquivo <pc>.letra-sync.json por PC, gravação atômica; itens com presente/apagado
+  + hora, vence a mais recente; fonte por hash, reserva família+estilo; fonte que falta fica pendente; tags
+  automáticas não viajam), tabelas sync_state/sync_meta e gatilhos que marcam mudança, laço de 3 s,
+  comandos sync_status/sync_configure/sync_now, Ajustes → "Sincronizar entre PCs" (desligado por padrão).
+  Textos de prévia salvos ficam fora (estão no localStorage). Falta: testar com dois PCs de verdade.
+  Próxima: 13 Fonte por imagem.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

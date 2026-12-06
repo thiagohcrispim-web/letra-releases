@@ -74,6 +74,10 @@ function AppRoutes() {
     const onChanged = () => { loadLibrary().catch(console.error) }
     window.addEventListener(LIBRARY_CHANGED, onChanged)
     unlisteners.push(() => window.removeEventListener(LIBRARY_CHANGED, onChanged))
+    // Sync (Fase 12): chegou coleção/tag/favorito de outro PC.
+    createEventListener<{ received: number }>('sync-changed', (event) => {
+      if (event.payload.received > 0) loadLibrary().catch(console.error)
+    }).then((fn) => unlisteners.push(fn)).catch(console.error)
     createEventListener('activation-changed', () => {
       loadLibrary().catch(console.error)
     }).then((fn) => unlisteners.push(fn)).catch(console.error)

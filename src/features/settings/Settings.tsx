@@ -6,6 +6,7 @@ import { Button, Toggle } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { AutoTags } from './AutoTags'
+import { SyncSettings } from './SyncSettings'
 import '../pages.css'
 
 const THEMES = [
@@ -85,6 +86,8 @@ export function Settings() {
           </section>
 
           <AutoTags />
+
+          <SyncSettings />
 
           <section className="card">
             <h2>Sobre</h2>

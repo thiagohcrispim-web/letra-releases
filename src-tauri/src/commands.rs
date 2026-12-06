@@ -1046,3 +1046,40 @@ pub async fn document_fonts(state: State<'_, AppState>, path: String) -> Result<
         .await.map_err(|e| format!("{e:#}"))?;
     Ok(crate::docfonts::DocReport { file_name, format, confidence, fonts })
 }
+
+// ---------- Fase 12: sync pela pasta do Google Drive ----------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    enabled: bool,
+    folder: Option<String>,
+    device: String,
+    last: Option<crate::sync::Report>,
+}
+
+#[command]
+pub async fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, String> {
+    let cfg = state.db.with_connection(|conn| Ok(crate::sync::read_config(conn))).await.map_err(|e| e.to_string())?;
+    let last = crate::sync::last_report().lock().ok().and_then(|l| l.clone());
+    Ok(SyncStatus { enabled: cfg.enabled, folder: cfg.folder.map(|f| f.to_string_lossy().into_owned()), device: cfg.device, last })
+}
+
+/// Liga/desliga e escolhe a pasta e o nome deste PC. Só grava configuração; o laço faz o resto.
+#[command]
+pub async fn sync_configure(state: State<'_, AppState>, enabled: bool, folder: Option<String>, device: Option<String>) -> Result<(), String> {
+    if enabled && folder.as_deref().is_none_or(|f| f.trim().is_empty()) { return Err("Escolha a pasta de sync primeiro".into()); }
+    if let Some(f) = &folder {
+        let p = PathBuf::from(f);
+        if !p.is_dir() { return Err("Pasta não encontrada".into()); }
+        state.db.set_setting("sync_folder".into(), f.clone()).await.map_err(|e| e.to_string())?;
+    }
+    if let Some(d) = device { state.db.set_setting("sync_device".into(), crate::sync::safe_device(&d)).await.map_err(|e| e.to_string())?; }
+    state.db.set_setting("sync_enabled".into(), enabled.to_string()).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[command]
+pub async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<Option<crate::sync::Report>, String> {
+    crate::sync::run(&state.db, Some(&app)).await.map_err(|e| format!("{e:#}"))
+}

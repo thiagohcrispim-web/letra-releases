@@ -168,6 +168,10 @@ export const COMMANDS = {
   save_file_dialog: 'save_file_dialog',
   show_in_folder: 'show_in_folder',
   copy_to_clipboard: 'copy_to_clipboard',
+  // Sync (Fase 12)
+  sync_status: 'sync_status',
+  sync_configure: 'sync_configure',
+  sync_now: 'sync_now',
 } as const
 
 export type CommandName = keyof typeof COMMANDS

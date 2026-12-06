@@ -14,6 +14,7 @@ mod online;
 mod autotag;
 mod trash;
 mod docfonts;
+mod sync;
 mod mcp_core;
 mod mcp_setup;
 #[cfg(test)]
@@ -254,6 +255,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::save_file_dialog,
             commands::show_in_folder,
             commands::copy_to_clipboard,
+            commands::sync_status,
+            commands::sync_configure,
+            commands::sync_now,
         ])
         .setup(|app| {
             build_tray(app)?;
@@ -267,6 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let activation=Arc::clone(&state.activation);
             let db=Arc::clone(&state.db);
             let handle=app.handle().clone();
+            sync::spawn_loop(Arc::clone(&db),app.handle().clone());
             // Fora da thread principal: a janela abre sem esperar a restauração nem a varredura.
             tauri::async_runtime::spawn(async move {
                 if let Err(err)=activation.restore_pinned(&db).await {
