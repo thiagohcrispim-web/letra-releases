@@ -41,10 +41,19 @@ export function FontFinder({ src, onClose }: { src: string; onClose: () => void 
     createEventListener<Status>('shapes-progress', (e) => setStatus(e.payload)).then((fn) => { off = fn }).catch(console.error)
     invokeSafe<Status>(COMMANDS.shapes_status).then((s) => {
       setStatus(s)
-      if (s.done < s.total && !s.building) invokeSafe(COMMANDS.shapes_build).catch((e) => setError(String(e)))
+      if (s.done < s.total && !s.building) {
+        invokeSafe(COMMANDS.shapes_build).then(() => setStatus((v) => (v ? { ...v, building: true } : v))).catch((e) => setError(String(e)))
+      }
     }).catch((e) => setError(String(e)))
     return () => off?.()
   }, [])
+  // Enquanto prepara, consulta o progresso também (o evento pode chegar atrasado ou se perder).
+  const building = !!status?.building
+  useEffect(() => {
+    if (!building) return
+    const t = window.setInterval(() => { invokeSafe<Status>(COMMANDS.shapes_status).then(setStatus).catch(() => {}) }, 1500)
+    return () => window.clearInterval(t)
+  }, [building])
 
   // Recorte → preto e branco → letras.
   const analysis = useMemo(() => {
