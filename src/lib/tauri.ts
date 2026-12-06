@@ -74,6 +74,7 @@ export const COMMANDS = {
   activate_face: 'activate_face',
   deactivate_face: 'deactivate_face',
   activate_family: 'activate_family',
+  document_fonts: 'document_fonts',
   deactivate_family: 'deactivate_family',
   activate_collection: 'activate_collection',
   deactivate_collection: 'deactivate_collection',

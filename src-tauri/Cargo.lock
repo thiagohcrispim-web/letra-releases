@@ -2580,6 +2580,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "directories",
+ "flate2",
  "notify",
  "opener",
  "rayon",

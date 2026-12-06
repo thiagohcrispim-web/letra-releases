@@ -148,6 +148,14 @@ npm run lint                                      # 0 erros esperados
   pt que dá para compor), nível "Ver, propor fontes e organizar" (mcp_level=organize) com propose_organize (coleções,
   tags, favoritos; aplicado numa transação; nunca ativa nem mexe em arquivo). Cartões com antes/depois do kerning.
 
+- Fase 10 — Ativar por documento (feita; testada no app com PSD real, Ativar todas conferido no Windows):
+  src-tauri/src/docfonts.rs lê PDF/AI/EPS (nomes soltos e streams compactados), PSD (FontSet do texto),
+  IDML (Resources/Fonts.xml) e INDD (nome PostScript só conta se o nome completo também está no arquivo);
+  comando document_fonts; folha src/features/activation/DocumentFonts.tsx (soltar o arquivo na janela ou
+  Ctrl+K "Abrir documento…"), com Ativar todas e "Baixar do Google Fonts" para as que faltam.
+  Falta: testar soltar o arquivo arrastando do Explorer. Próximas: 11 Kerning no Studio, 12 Sync pelo
+  Google Drive, 13 Fonte por imagem.
+
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 
 ## Como testar manualmente (Fases 1 e 2)

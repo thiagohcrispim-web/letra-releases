@@ -1008,3 +1008,16 @@ pub async fn mcp_decide(app: AppHandle, state: State<'_, AppState>, id: i64, app
         }
     }
 }
+
+/// Fontes que um documento (PDF, AI, PSD, IDML, INDD) usa, comparadas com a biblioteca. Só lê o documento.
+#[command]
+pub async fn document_fonts(state: State<'_, AppState>, path: String) -> Result<crate::docfonts::DocReport, String> {
+    let p = PathBuf::from(&path);
+    let file_name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Leitura pesada fora da thread da interface.
+    let (format, confidence, names) = tokio::task::spawn_blocking(move || crate::docfonts::extract(&p))
+        .await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))?;
+    let fonts = state.db.with_connection(move |c| crate::docfonts::match_library(c, &names, false))
+        .await.map_err(|e| format!("{e:#}"))?;
+    Ok(crate::docfonts::DocReport { file_name, format, confidence, fonts })
+}

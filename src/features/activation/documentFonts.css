@@ -1,0 +1,26 @@
+/* Folha "Fontes do documento" (usa a base .fi da folha + Info). */
+.docf { width: min(560px, 100vw); }
+.docf-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.docf-body { display: flex; flex-direction: column; gap: 18px; }
+.docf-body section { display: flex; flex-direction: column; gap: 6px; }
+.docf-sec { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.docf-sec h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-fg-subtle); }
+.docf-sec h3 .num { margin-left: 4px; color: var(--color-fg-muted); }
+.docf-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.docf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.docf-row > div { min-width: 0; overflow-wrap: anywhere; }
+.docf-names { margin: 2px 0 0; font-size: 11px; color: var(--color-fg-subtle); }
+.docf-muted { color: var(--color-fg-muted); font-size: 12px; }
+.docf-note { margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--color-bg-hover); font-size: 12px; line-height: 1.5; color: var(--color-fg-muted); }
+.docf-error { margin: 0; color: var(--color-danger, #d33); font-size: 13px; }
+.docf-ok { margin: 0; font-size: 13px; color: var(--color-fg); }
+.docf-on { font-size: 12px; color: var(--color-success, #1a9b4b); font-weight: 600; }
+.docf-foot { margin-top: 4px; }
+.docf-btn { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; }
+.docf-btn:hover:not(:disabled) { background: var(--color-bg-hover); }
+.docf-btn--primary { background: var(--color-accent); color: #000000; box-shadow: none; }
+.docf-btn--primary:hover:not(:disabled) { background: var(--color-accent); filter: brightness(1.05); }
+.docf-btn:disabled { opacity: 0.55; cursor: default; }
+.docf-spin { animation: docf-spin 900ms linear infinite; }
+@keyframes docf-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .docf-spin { animation: none; } }

@@ -13,6 +13,7 @@ mod system;
 mod online;
 mod autotag;
 mod trash;
+mod docfonts;
 mod mcp_core;
 mod mcp_setup;
 #[cfg(test)]
@@ -175,6 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::mcp_test,
             commands::mcp_proposals,
             commands::mcp_decide,
+            commands::document_fonts,
             commands::save_font_info_copy,
             commands::trash_duplicate_copies,
             commands::remove_face_from_collection,

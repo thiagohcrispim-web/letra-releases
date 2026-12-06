@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '@lib/store'
+import { DOC_EXTS, openDocument } from '@lib/docFonts'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 
 interface Item { id: string; label: string; hint: string; run: () => void }
@@ -36,6 +37,9 @@ export function CommandPalette() {
       ...PAGES.map(([path, label]) => ({ id: `p${path}`, label, hint: 'Ir para', run: () => navigate(path) })),
       { id: 'a-deact', label: 'Desativar todas as fontes', hint: 'Ação', run: () => {
         invokeSafe(COMMANDS.deactivate_all).then(() => invokeSafe<number[]>(COMMANDS.get_active_faces)).then((ids) => useStore.getState().setActiveFaces(ids)).catch(console.error)
+      } },
+      { id: 'a-doc', label: 'Abrir documento… (ativar as fontes de um PDF, AI, PSD, IDML ou INDD)', hint: 'Ação', run: () => {
+        invokeSafe<string | null>(COMMANDS.open_file_dialog, { filters: [['Documentos', DOC_EXTS]] }).then((p) => { if (p) openDocument(p) }).catch(console.error)
       } },
       { id: 'a-theme', label: 'Alternar tema', hint: 'Ação', run: () => {
         const t = useStore.getState().theme

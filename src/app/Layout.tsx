@@ -9,6 +9,9 @@ import { UpdateNotice } from './UpdateNotice'
 import { FamilyPanel } from '@features/library/FamilyPanel'
 import { Tabs } from './Tabs'
 import { AutoCollections } from './AutoCollections'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { DocumentFonts } from '@features/activation/DocumentFonts'
+import { isDocument, OPEN_DOCUMENT } from '@lib/docFonts'
 import './layout.css'
 
 const VIEWS = [
@@ -18,6 +21,23 @@ const VIEWS = [
 ] as const
 
 /** Casca do app: lateral preta em sanfona, busca com filtros e o painel da fonte à direita. */
+/** Folha de um documento solto na janela (PDF, AI, PSD, IDML, INDD) ou aberto pelo Ctrl+K. */
+function DocumentDrop() {
+  const [path, setPath] = useState<string | null>(null)
+  useEffect(() => {
+    const onOpen = (e: Event) => setPath((e as CustomEvent<string>).detail)
+    window.addEventListener(OPEN_DOCUMENT, onOpen)
+    let unlisten: (() => void) | undefined
+    getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type !== 'drop') return
+      const doc = event.payload.paths.find(isDocument)
+      if (doc) setPath(doc)
+    }).then((fn) => { unlisten = fn }).catch(() => {})
+    return () => { window.removeEventListener(OPEN_DOCUMENT, onOpen); unlisten?.() }
+  }, [])
+  return path ? <DocumentFonts path={path} onClose={() => setPath(null)} /> : null
+}
+
 export function Layout() {
   const theme = useStore((s) => s.theme)
   const rightPanelOpen = useStore((s) => s.rightPanelOpen)
@@ -147,6 +167,7 @@ export function Layout() {
 
         <AdobeHint />
         <CommandPalette />
+        <DocumentDrop />
         <UpdateNotice />
       </main>
     </div>
