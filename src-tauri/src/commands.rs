@@ -1083,3 +1083,63 @@ pub async fn sync_configure(state: State<'_, AppState>, enabled: bool, folder: O
 pub async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<Option<crate::sync::Report>, String> {
     crate::sync::run(&state.db, Some(&app)).await.map_err(|e| format!("{e:#}"))
 }
+
+// ---------- Fase 13: fonte por imagem ----------
+
+static SHAPES_BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapesStatus { done: i64, total: i64, building: bool }
+
+#[command]
+pub async fn shapes_status(state: State<'_, AppState>) -> Result<ShapesStatus, String> {
+    let (done, total) = state.db.with_connection(crate::shapes::counts).await.map_err(|e| e.to_string())?;
+    Ok(ShapesStatus { done, total, building: SHAPES_BUILDING.load(std::sync::atomic::Ordering::SeqCst) })
+}
+
+/// Guarda o desenho das letras das fontes que ainda não têm, em segundo plano, com progresso.
+#[command]
+pub async fn shapes_build(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if SHAPES_BUILDING.swap(true, Ordering::SeqCst) { return Ok(()); }
+    let db = std::sync::Arc::clone(&state.db);
+    tauri::async_runtime::spawn(async move {
+        let result: anyhow::Result<()> = async {
+            let todo = db.with_connection(crate::shapes::missing).await?;
+            let (mut done, total) = db.with_connection(crate::shapes::counts).await?;
+            for chunk in todo.chunks(200) {
+                let chunk = chunk.to_vec();
+                let rows = tokio::task::spawn_blocking(move || crate::shapes::compute(&chunk)).await?;
+                done += rows.len() as i64;
+                db.with_connection(move |c| crate::shapes::store(c, &rows)).await?;
+                let _ = app.emit("shapes-progress", ShapesStatus { done, total, building: true });
+            }
+            Ok(())
+        }.await;
+        if let Err(e) = result { tracing::warn!("Desenho das letras: {e:#}"); }
+        SHAPES_BUILDING.store(false, Ordering::SeqCst);
+        let (done, total) = db.with_connection(crate::shapes::counts).await.unwrap_or((0, 0));
+        let _ = app.emit("shapes-progress", ShapesStatus { done, total, building: false });
+    });
+    Ok(())
+}
+
+#[command]
+pub async fn shapes_search(state: State<'_, AppState>, letters: Vec<crate::shapes::Letter>, word: Option<crate::shapes::Word>) -> Result<Vec<crate::shapes::Match>, String> {
+    state.db.with_connection(move |c| crate::shapes::search(c, &letters, word.as_ref(), 30)).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Imagem solta na janela ou escolhida no Ctrl+K, como data URL (só leitura; até 40 MB).
+#[command]
+pub async fn read_image_file(path: String) -> Result<String, String> {
+    use base64::Engine;
+    let p = PathBuf::from(&path);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() { "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "bmp" => "image/bmp", "gif" => "image/gif", _ => return Err("Formato de imagem não suportado".into()) };
+    let bytes = tokio::task::spawn_blocking(move || {
+        if std::fs::metadata(&p).map(|m| m.len() > 40 * 1024 * 1024).unwrap_or(true) { return Err("Imagem grande demais (máx. 40 MB)".to_string()); }
+        std::fs::read(&p).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())??;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}

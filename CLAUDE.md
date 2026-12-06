@@ -166,7 +166,13 @@ npm run lint                                      # 0 erros esperados
   automáticas não viajam), tabelas sync_state/sync_meta e gatilhos que marcam mudança, laço de 3 s,
   comandos sync_status/sync_configure/sync_now, Ajustes → "Sincronizar entre PCs" (desligado por padrão).
   Textos de prévia salvos ficam fora (estão no localStorage). Falta: testar com dois PCs de verdade.
-  Próxima: 13 Fonte por imagem.
+- Fase 13 — Fonte por imagem (feita; testada em 06/12/2026 numa cópia do banco com 37.640 fontes reais e prints
+  gerados no navegador: Roboto Black, Lora e ADVIK (OTF) em 1º no modo letras, Pacifico (script) entre as 3 no
+  modo palavra; busca 0,2–0,35 s; guardar os desenhos 58 s, ~52 MB): src-tauri/src/shapes.rs (skrifa 0.50 como
+  skrifa_outlines, porque a 0.6 não lê CFF; desenho 16×16 de 1 bit + caixa + avanço de A–Z a–z 0–9, comprimido,
+  tabela font_shapes), src/lib/imageLetters.ts (preto e branco com inversão, letras, acentos, palavra inteira),
+  folha src/features/finder/FontFinder.tsx (Ctrl+V de imagem, soltar .png/.jpg, Ctrl+K "Achar fonte por imagem…").
+  Limite: letras coladas usam a palavra inteira, que acerta menos. Falta: testar a folha no app (tela bloqueada no teste).
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

@@ -256,3 +256,10 @@ CREATE TRIGGER IF NOT EXISTS sync_dirty_ft_i AFTER INSERT ON face_tags BEGIN UPD
 CREATE TRIGGER IF NOT EXISTS sync_dirty_ft_d AFTER DELETE ON face_tags BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
 CREATE TRIGGER IF NOT EXISTS sync_dirty_fav_i AFTER INSERT ON favorites BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
 CREATE TRIGGER IF NOT EXISTS sync_dirty_fav_d AFTER DELETE ON favorites BEGIN UPDATE sync_meta SET v = v + 1 WHERE k = 'dirty'; END;
+
+-- Fase 13: desenho pequeno de A–Z, a–z, 0–9 de cada fonte (busca por imagem). Refeito se o arquivo mudar (hash).
+CREATE TABLE IF NOT EXISTS font_shapes (
+    face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL,
+    data BLOB NOT NULL
+);

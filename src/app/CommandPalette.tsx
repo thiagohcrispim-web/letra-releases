@@ -1,3 +1,4 @@
+import { IMAGE_EXTS, openImage } from '@lib/imageLetters'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '@lib/store'
@@ -40,6 +41,10 @@ export function CommandPalette() {
       } },
       { id: 'a-doc', label: 'Abrir documento… (ativar as fontes de um PDF, AI, PSD, IDML ou INDD)', hint: 'Ação', run: () => {
         invokeSafe<string | null>(COMMANDS.open_file_dialog, { filters: [['Documentos', DOC_EXTS]] }).then((p) => { if (p) openDocument(p) }).catch(console.error)
+      } },
+      { id: 'a-img', label: 'Achar fonte por imagem… (ou cole um print com Ctrl+V)', hint: 'Ação', run: () => {
+        invokeSafe<string | null>(COMMANDS.open_file_dialog, { filters: [['Imagens', IMAGE_EXTS]] })
+          .then((p) => (p ? invokeSafe<string>(COMMANDS.read_image_file, { path: p }).then(openImage) : undefined)).catch(console.error)
       } },
       { id: 'a-theme', label: 'Alternar tema', hint: 'Ação', run: () => {
         const t = useStore.getState().theme

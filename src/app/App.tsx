@@ -69,7 +69,13 @@ function AppRoutes() {
     // Recarrega quando a indexação termina e quando o núcleo restaura as fontes fixadas.
     createEventListener<IndexingStatus>('indexing-progress', (event) => {
       useStore.setState({ indexing: event.payload })
-      if (!event.payload.running) loadLibrary().catch(console.error)
+      if (!event.payload.running) {
+        loadLibrary().catch(console.error)
+        // Fonte por imagem já usada: guarda o desenho das fontes novas, em segundo plano.
+        invokeSafe<{ done: number; total: number; building: boolean }>(COMMANDS.shapes_status).then((s) => {
+          if (s.done > 0 && s.done < s.total && !s.building) return invokeSafe(COMMANDS.shapes_build)
+        }).catch(console.error)
+      }
     }).then((fn) => unlisteners.push(fn)).catch(console.error)
     const onChanged = () => { loadLibrary().catch(console.error) }
     window.addEventListener(LIBRARY_CHANGED, onChanged)

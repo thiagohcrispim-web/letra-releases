@@ -12,6 +12,8 @@ import { AutoCollections } from './AutoCollections'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { DocumentFonts } from '@features/activation/DocumentFonts'
 import { isDocument, OPEN_DOCUMENT } from '@lib/docFonts'
+import { FontFinder } from '@features/finder/FontFinder'
+import { isImage, openImage, OPEN_IMAGE } from '@lib/imageLetters'
 import './layout.css'
 
 const VIEWS = [
@@ -36,6 +38,35 @@ function DocumentDrop() {
     return () => { window.removeEventListener(OPEN_DOCUMENT, onOpen); unlisten?.() }
   }, [])
   return path ? <DocumentFonts path={path} onClose={() => setPath(null)} /> : null
+}
+
+/** Achar fonte por imagem: colar um print (Ctrl+V), soltar uma imagem na janela ou Ctrl+K. */
+function ImageDrop({ studio }: { studio: boolean }) {
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => {
+    const onOpen = (e: Event) => setSrc((e as CustomEvent<string>).detail)
+    window.addEventListener(OPEN_IMAGE, onOpen)
+    const onPaste = (e: ClipboardEvent) => {
+      // O Studio usa o Ctrl+V para colar SVG; campos de texto colam texto.
+      const t = e.target as HTMLElement | null
+      if (studio || t?.closest('input, textarea, [contenteditable="true"]')) return
+      const file = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'))?.getAsFile()
+      if (!file) return
+      e.preventDefault()
+      const reader = new FileReader()
+      reader.onload = () => { if (typeof reader.result === 'string') openImage(reader.result) }
+      reader.readAsDataURL(file)
+    }
+    window.addEventListener('paste', onPaste)
+    let unlisten: (() => void) | undefined
+    getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type !== 'drop') return
+      const img = event.payload.paths.find(isImage)
+      if (img) invokeSafe<string>(COMMANDS.read_image_file, { path: img }).then(openImage).catch(console.error)
+    }).then((fn) => { unlisten = fn }).catch(() => {})
+    return () => { window.removeEventListener(OPEN_IMAGE, onOpen); window.removeEventListener('paste', onPaste); unlisten?.() }
+  }, [studio])
+  return src ? <FontFinder src={src} onClose={() => setSrc(null)} /> : null
 }
 
 export function Layout() {
@@ -168,6 +199,7 @@ export function Layout() {
         <AdobeHint />
         <CommandPalette />
         <DocumentDrop />
+        <ImageDrop studio={location.pathname.startsWith('/studio')} />
         <UpdateNotice />
       </main>
     </div>

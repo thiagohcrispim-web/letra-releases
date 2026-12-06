@@ -172,6 +172,11 @@ export const COMMANDS = {
   sync_status: 'sync_status',
   sync_configure: 'sync_configure',
   sync_now: 'sync_now',
+  // Fonte por imagem (Fase 13)
+  shapes_status: 'shapes_status',
+  shapes_build: 'shapes_build',
+  shapes_search: 'shapes_search',
+  read_image_file: 'read_image_file',
 } as const
 
 export type CommandName = keyof typeof COMMANDS

@@ -1,0 +1,28 @@
+/* Folha "Achar fonte por imagem" (base .fi da folha + Info). */
+.ff { width: min(720px, 100vw); }
+.ff-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+.ff-body { display: flex; flex-direction: column; gap: 14px; }
+.ff-muted { margin: 0; color: var(--color-fg-muted); font-size: 12px; line-height: 1.5; }
+.ff-warn { color: var(--color-warning, #b7791f); }
+.ff-error { margin: 0; color: var(--color-danger, #d33); font-size: 13px; }
+.ff-crop { position: relative; align-self: flex-start; max-width: 100%; cursor: crosshair; user-select: none; touch-action: none; border-radius: var(--r-md); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.ff-crop img { display: block; max-width: 100%; max-height: 300px; }
+.ff-crop__sel { position: absolute; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45), inset 0 0 0 2px var(--color-accent); pointer-events: none; }
+.ff-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.ff-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-fg-muted); }
+.ff-field input:not([type='range']) { width: 260px; padding: 7px 10px; border-radius: var(--r-md); border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-fg); font: inherit; font-size: 14px; }
+.ff-field--range input { width: 140px; accent-color: var(--color-accent); }
+.ff-letters { display: block; max-width: 100%; max-height: 140px; align-self: flex-start; border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); image-rendering: pixelated; }
+.ff-sec { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-fg-subtle); }
+.ff-results { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.ff-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ff-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ff-sample { font-size: 30px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-fg); }
+.ff-btn { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; }
+.ff-btn:hover:not(:disabled) { background: var(--color-bg-hover); }
+.ff-btn--primary { background: var(--color-accent); color: #000000; box-shadow: none; }
+.ff-btn.is-on { color: var(--color-success, #1a9b4b); }
+.ff-btn:disabled { opacity: 0.55; cursor: default; }
+.ff-spin { animation: ff-spin 900ms linear infinite; vertical-align: -2px; }
+@keyframes ff-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ff-spin { animation: none; } }

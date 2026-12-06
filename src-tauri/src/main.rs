@@ -15,6 +15,7 @@ mod autotag;
 mod trash;
 mod docfonts;
 mod sync;
+mod shapes;
 mod mcp_core;
 mod mcp_setup;
 #[cfg(test)]
@@ -258,6 +259,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::sync_status,
             commands::sync_configure,
             commands::sync_now,
+            commands::shapes_status,
+            commands::shapes_build,
+            commands::shapes_search,
+            commands::read_image_file,
         ])
         .setup(|app| {
             build_tray(app)?;
