@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowLeft, Clipboard, Copy, Download, Upload, Undo2, Redo2, RotateCcw, Hammer, Zap, Trash2 } from 'lucide-react'
+import { ArrowLeft, Clipboard, Copy, Download, Upload, Undo2, Redo2, RotateCcw, Hammer, Zap, Trash2, LayoutGrid } from 'lucide-react'
 import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { ask } from '@lib/confirm'
 import { KerningPanel } from './KerningPanel'
+import { TemplateSheet, type TemplateGlyph } from './TemplateSheet'
 import { representativeFace } from '../library/filtering'
 import { GlyphCanvas } from './GlyphCanvas'
 import { glyphToSvg, svgToGlyph, glyphLabel, glyphFileName, hex, type Glyph, type StudioFont, type FontMetrics } from './svgGlyph'
@@ -142,6 +143,7 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
   const [, bump] = useState(0)
   const [mode, setMode] = useState<'glyphs' | 'kerning'>('glyphs')
   const [kernCount, setKernCount] = useState(0)
+  const [template, setTemplate] = useState(false)
   useEffect(() => {
     invokeSafe<unknown[]>(COMMANDS.get_kern_edits, { projectId: project.id }).then((r) => setKernCount(r.length)).catch(() => {})
   }, [project.id])
@@ -150,10 +152,14 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
     let alive = true
     Promise.all([
       invokeSafe<StudioFont>(COMMANDS.studio_glyphs, { faceId: project.sourceFaceId }),
-      invokeSafe<Array<{ glyph_id: string; path_data: string; advance_width: number }>>(COMMANDS.get_glyph_edits, { projectId: project.id }),
+      invokeSafe<Array<{ glyph_id: string; unicode: number; path_data: string; advance_width: number }>>(COMMANDS.get_glyph_edits, { projectId: project.id }),
     ]).then(([f, saved]) => {
       if (!alive) return
-      setFont(f)
+      // Caracteres que a fonte base não tem (vindos do template) entram como glifos novos.
+      const known = new Set(f.glyphs.map((g) => g.name))
+      const extra = saved.filter((e) => !known.has(e.glyph_id) && e.unicode > 0)
+        .map((e) => ({ name: e.glyph_id, unicode: e.unicode, advance: 0, lsb: 0, path: '' }))
+      setFont(extra.length ? { ...f, glyphs: [...f.glyphs, ...extra] } : f)
       setEdits(new Map(saved.map((e) => [e.glyph_id, { path: e.path_data, advance: e.advance_width }])))
       const first = f.glyphs.find((g) => g.unicode === 0x61) ?? f.glyphs.find((g) => g.unicode != null) ?? f.glyphs[0]
       setCurrent(first?.name ?? null)
@@ -268,6 +274,20 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
     } catch (e) { setError(String(e)) } finally { setBusy(null) }
   }
 
+  /** Aplica as letras lidas do template (cria na lista as que a fonte base não tem). */
+  const applyTemplate = (rows: TemplateGlyph[]) => {
+    if (!font) return
+    const missing = rows.filter((r) => !byName.has(r.glyph_id))
+      .map((r) => ({ name: r.glyph_id, unicode: r.unicode, advance: 0, lsb: 0, path: '' }))
+    if (missing.length) setFont({ ...font, glyphs: [...font.glyphs, ...missing] })
+    for (const r of rows) {
+      const g = byName.get(r.glyph_id) ?? missing.find((m) => m.name === r.glyph_id)!
+      change(g, { path: r.path, advance: r.advance })
+    }
+    setTemplate(false)
+    setNotice(`${rows.length} ${rows.length === 1 ? 'letra aplicada' : 'letras aplicadas'} do template.`)
+  }
+
   const generate = async () => {
     setBusy('Gerando fonte…'); setError(null)
     try {
@@ -302,6 +322,7 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
           <button type="button" role="tab" aria-selected={mode === 'kerning'} onClick={() => setMode('kerning')}>Kerning</button>
         </div>
         <span style={{ marginLeft: 'auto' }} />
+        <Button variant="outline" size="sm" disabled={!!busy || readOnly} onClick={() => setTemplate(true)}><LayoutGrid size={14} /> Template</Button>
         <Button variant="primary" size="sm" disabled={!!busy || readOnly} onClick={generate}><Hammer size={14} /> Gerar fonte</Button>
         {generated && <Button variant="outline" size="sm" disabled={!!busy} onClick={activate}><Zap size={14} /> Ativar para testar</Button>}
       </div>
@@ -385,6 +406,8 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
           </div>
         </div>
       )}
+      {template && <TemplateSheet faceId={project.sourceFaceId} name={project.newFamilyName} metrics={font}
+        onApply={applyTemplate} onClose={() => setTemplate(false)} Preview={GlyphSvg} />}
     </div>
   )
 }

@@ -173,6 +173,11 @@ npm run lint                                      # 0 erros esperados
   tabela font_shapes), src/lib/imageLetters.ts (preto e branco com inversão, letras, acentos, palavra inteira),
   folha src/features/finder/FontFinder.tsx (Ctrl+V de imagem, soltar .png/.jpg, Ctrl+K "Achar fonte por imagem…").
   Limite: letras coladas usam a palavra inteira, que acerta menos. Falta: testar a folha no app (tela bloqueada no teste).
+- Template de desenho no Studio (plus, feito; testado só por script: ida e volta SVG e PNG, sidecar empacotado):
+  botão "Template" no editor do projeto (src/features/studio/TemplateSheet.tsx), sidecar template-make (SVG com grupos
+  LetraTemplate/Letras + PNG 2x, 148 caracteres, fonte base clarinha) e template-read (vetor: contorno pela célula;
+  imagem: tinta escura vetorizada com potracer). Caractere que a fonte base não tem vira glifo novo (apply_glyph_edits).
+  Falta: testar no app com Illustrator e Photoshop de verdade.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

@@ -230,6 +230,39 @@ impl SidecarManager {
         Ok(serde_json::from_slice(&output.stdout)?)
     }
 
+    /// Comando JSON com progresso ("PROGRESS {json}" no stderr). Usado pelo template do Studio.
+    pub async fn run_with_progress(&self, command: &str, payload: serde_json::Value, on_progress: impl Fn(ConversionProgress) + Send + 'static) -> Result<serde_json::Value> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+        let mut cmd = Command::new(&self.sidecar_path);
+        cmd.creation_flags(0x08000000);
+        cmd.kill_on_drop(true);
+        let mut child = cmd.args([command, "--input", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().context("Falha ao iniciar sidecar")?;
+        let mut stdin = child.stdin.take().context("Entrada do sidecar indisponível")?;
+        stdin.write_all(payload.to_string().as_bytes()).await?;
+        drop(stdin);
+        let mut stdout = child.stdout.take().context("Saída do sidecar indisponível")?;
+        let stderr = child.stderr.take().context("Erros do sidecar indisponíveis")?;
+        let out_task = tokio::spawn(async move { let mut buf = Vec::new(); stdout.read_to_end(&mut buf).await.map(|_| buf) });
+        let err_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            let mut log = String::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match line.strip_prefix("PROGRESS ").and_then(|j| serde_json::from_str::<ConversionProgress>(j).ok()) {
+                    Some(p) => on_progress(p),
+                    None => { log.push_str(&line); log.push('\n'); }
+                }
+            }
+            log
+        });
+        let status = tokio::time::timeout(std::time::Duration::from_secs(600), child.wait()).await
+            .context("Tempo limite do sidecar excedido")?.context("Falha ao executar sidecar")?;
+        let stdout = out_task.await??;
+        let log = err_task.await.unwrap_or_default();
+        if !status.success() { anyhow::bail!("{}", log.trim().trim_start_matches("[letra-tools ERROR]").trim()); }
+        serde_json::from_slice(&stdout).context("Falha ao ler o resultado do sidecar")
+    }
+
     /// Contornos e métricas de todos os glifos (Studio).
     pub async fn dump_glyphs(&self, source_font: PathBuf, index: i64) -> Result<serde_json::Value> {
         let output = self.execute("glyphs", serde_json::json!({"source_font": source_font, "index": index}).to_string()).await?;

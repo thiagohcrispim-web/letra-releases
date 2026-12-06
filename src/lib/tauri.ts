@@ -144,6 +144,8 @@ export const COMMANDS = {
   get_glyph_edits: 'get_glyph_edits',
   delete_glyph_edit: 'delete_glyph_edit',
   studio_glyphs: 'studio_glyphs',
+  studio_template_save: 'studio_template_save',
+  studio_template_read: 'studio_template_read',
   activate_generated_font: 'activate_generated_font',
   read_svg_dir: 'read_svg_dir',
   write_svg_files: 'write_svg_files',

@@ -530,6 +530,27 @@ pub async fn set_kern_edit(state: State<'_, AppState>, project_id: i64, left: St
     state.db.set_kern_edit(project_id, left, right, value).await.map_err(|e| e.to_string())
 }
 
+/// Template de desenho: salva SVG (Illustrator) e PNG (Photoshop) na pasta escolhida.
+#[command]
+pub async fn studio_template_save(state: State<'_, AppState>, face_id: i64, name: String, dir: String) -> Result<serde_json::Value, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    let payload = serde_json::json!({"source_font": path, "index": face.face_index, "output_dir": dir, "name": name});
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .run_with_progress("template-make", payload, |_| {}).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Lê o template preenchido (SVG ou imagem). Só lê o arquivo; devolve um desenho por caractere.
+#[command]
+pub async fn studio_template_read(app: AppHandle, state: State<'_, AppState>, face_id: i64, file: String) -> Result<serde_json::Value, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    let payload = serde_json::json!({"source_font": path, "index": face.face_index, "file": file});
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .run_with_progress("template-read", payload, move |p| { let _ = app.emit("template-progress", serde_json::json!({"done": p.done, "total": p.total})); })
+        .await.map_err(|e| format!("{e:#}"))
+}
+
 /// Gera a fonte nova na pasta do Letra. O arquivo original nunca é tocado.
 #[command]
 pub async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {

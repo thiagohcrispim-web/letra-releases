@@ -172,6 +172,39 @@ class SidecarTests(unittest.TestCase):
                 self.assertIn({'left': 'V', 'right': 'a', 'value': -40}, kern)
                 self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(), before)
 
+    def test_template_ida_e_volta_vetor_e_imagem(self):
+        """Template: gera, "desenha" em A (SVG) e ■ (PNG), lê de volta e gera a fonte com ■ novo."""
+        sys.path.insert(0, str(ROOT/'sidecar'))
+        import letra_tools as L
+        out = self.root/'tpl'
+        r = self.run_command('template-make', {'source_font': str(self.source), 'output_dir': str(out), 'name': 'Teste'})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        made = json.loads(r.stdout)
+        self.assertEqual(made['count'], 148)
+        x, y = L._tpl_cell(L.TEMPLATE_CHARS.index('A'))
+        svg = Path(made['svg']).read_text(encoding='utf-8').replace('<g id="Letras"></g>',
+            f'<g id="Letras"><path d="M{x+40} {y+60}h60v100h-60zM{x+60} {y+90}v40h20v-40z"/></g>')
+        (out/'feito.svg').write_text(svg, encoding='utf-8')
+        from PIL import Image, ImageDraw
+        im = Image.open(made['png']).convert('RGB')
+        x, y = L._tpl_cell(L.TEMPLATE_CHARS.index('■'))
+        ImageDraw.Draw(im).rectangle([(x+40)*2, (y+60)*2, (x+110)*2, (y+150)*2], fill='black')
+        im.save(out/'feito.png')
+        edits = []
+        for f, ch, kind in (('feito.svg', 'A', 'vector'), ('feito.png', '■', 'image')):
+            r = self.run_command('template-read', {'source_font': str(self.source), 'file': str(out/f)})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            res = json.loads(r.stdout)
+            self.assertEqual(res['kind'], kind)
+            ok = [g for g in res['glyphs'] if g['status'] == 'ok']
+            self.assertEqual([g['char'] for g in ok], [ch])
+            edits += [{'glyph_id': g['glyph_id'], 'unicode': g['unicode'], 'path_data': g['path'], 'advance_width': g['advance'], 'lsb': 0} for g in ok]
+        r = self.run_command('build-font', {'source_font_path': str(self.source), 'glyph_edits': edits, 'new_family_name': 'Teste Tpl', 'output_path': str(self.root/'tpl.ttf'), 'index': 0})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        font = TTFont(json.loads(r.stdout)['output_path'])
+        self.assertIn(0x25A0, font.getBestCmap())
+        self.assertGreater(font['hmtx'][font.getBestCmap()[0x25A0]][0], 0)
+
     def test_never_overwrites(self):
         # Saída ao lado do original: vai para "Letra Convertidas", o original fica intacto.
         beside = self.convert(output_dir=None, formats=['ttf'])

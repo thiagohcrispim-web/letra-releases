@@ -238,6 +238,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::get_glyph_edits,
             commands::delete_glyph_edit,
             commands::studio_glyphs,
+            commands::studio_template_save,
+            commands::studio_template_read,
             commands::activate_generated_font,
             commands::read_svg_dir,
             commands::write_svg_files,

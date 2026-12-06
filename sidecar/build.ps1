@@ -4,8 +4,8 @@ param(
     [string]$OutputDir = "dist"
 )
 $ErrorActionPreference = "Stop"
-& $PythonPath -c "import fontTools, brotli, PyInstaller; print('fontTools', fontTools.__version__, 'PyInstaller', PyInstaller.__version__)"
-if ($LASTEXITCODE -ne 0) { throw "Instale fonttools, brotli e pyinstaller no Python selecionado." }
+& $PythonPath -c "import fontTools, brotli, PyInstaller, PIL, numpy, potrace; print('fontTools', fontTools.__version__, 'PyInstaller', PyInstaller.__version__)"
+if ($LASTEXITCODE -ne 0) { throw "Instale fonttools, brotli, pillow, numpy, potracer e pyinstaller no Python selecionado." }
 $outputPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $OutputDir))
 $sidecarRoot = [IO.Path]::GetFullPath($PSScriptRoot) + [IO.Path]::DirectorySeparatorChar
 if (-not $outputPath.StartsWith($sidecarRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 & $PythonPath -m PyInstaller --onefile --console --name letra-tools `
     --distpath $outputPath --workpath (Join-Path $PSScriptRoot "build") `
     --specpath $PSScriptRoot --clean --noconfirm `
-    --collect-submodules fontTools.ttLib.tables --hidden-import brotli `
+    --collect-submodules fontTools.ttLib.tables --hidden-import brotli --hidden-import potrace `
     (Join-Path $PSScriptRoot "letra_tools.py")
 if ($LASTEXITCODE -ne 0) { throw "Falha no PyInstaller." }
 $exePath = Join-Path $outputPath "letra-tools.exe"

@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_submodules
 
-hiddenimports = ['brotli']
+hiddenimports = ['brotli', 'potrace']
 hiddenimports += collect_submodules('fontTools.ttLib.tables')
 
 

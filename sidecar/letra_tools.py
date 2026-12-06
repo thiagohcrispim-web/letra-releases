@@ -436,6 +436,13 @@ def apply_glyph_edits(font, edits):
     for edit in edits:
         gid = edit.get("glyph_id") or ""
         name = gid if gid in order else cmap.get(int(edit.get("unicode") or -1))
+        if not name and int(edit.get("unicode") or 0) > 0 and gid and not ("fvar" in font):
+            # Caractere que a fonte base não tem (template): cria o glifo.
+            if "CFF " in font and getattr(font["CFF "].cff.topDictIndex[0], "FDArray", None):
+                continue
+            _add_glyph(font, gid, int(edit["unicode"]))
+            order.add(gid)
+            name = gid
         if not name:
             continue
         advance = int(round(edit["advance_width"]))
@@ -1162,6 +1169,308 @@ def apply_composites(font, items):
     return made
 
 
+
+# ============================================================
+# TEMPLATE DE DESENHO (Studio → Criar a partir de template)
+# ============================================================
+# A página é uma grade fixa: a posição de cada desenho diz qual caractere ele é.
+# O template fica no grupo "LetraTemplate" (não editar); o usuário desenha no grupo "Letras".
+
+TEMPLATE_CHARS = (
+    [chr(c) for c in range(0x21, 0x7F)]
+    + list("ÀÁÂÃÇÉÊÍÑÒÓÔÕØÚàáâãçéêíñòóôõøú")
+    + list("←↑→↓↔↕↨√■□▪▫▬▲►▼◄◊○◌●◘◙◦")
+)
+TPL_COLS, TPL_CELL_W, TPL_CELL_H, TPL_LABEL, TPL_PAD = 12, 150, 190, 26, 8
+TPL_MARGIN, TPL_HEADER = 60, 120
+TPL_LINE, TPL_GUIDE, TPL_GHOST = "#8ECFF5", "#5FB8EE", "#E6F3FC"  # azul que não "conta" como tinta
+
+
+def _tpl_size(n):
+    rows = (n + TPL_COLS - 1) // TPL_COLS
+    return TPL_MARGIN * 2 + TPL_COLS * TPL_CELL_W, TPL_HEADER + rows * TPL_CELL_H + TPL_MARGIN
+
+
+def _tpl_cell(i):
+    return TPL_MARGIN + (i % TPL_COLS) * TPL_CELL_W, TPL_HEADER + (i // TPL_COLS) * TPL_CELL_H
+
+
+def _tpl_scale(m):
+    """Unidades da fonte por unidade do template, e a linha de base dentro da célula."""
+    asc, desc = m["ascender"], m["descender"]
+    s = (asc - desc) / (TPL_CELL_H - TPL_LABEL - 2 * TPL_PAD)
+    return s, TPL_LABEL + TPL_PAD + asc / s
+
+
+def _xml(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def template_make(args):
+    """Gera o template em SVG (Illustrator) e PNG (Photoshop) com o fantasma da fonte base."""
+    data = json.loads(args.input)
+    chars = data.get("chars") or TEMPLATE_CHARS
+    out_dir = Path(data["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r'[<>:"/\\|?*]', "", data.get("name") or "Letra") or "Letra"
+    font = open_face(data["source_font"], data.get("index", 0))
+    m = font_metrics(font)
+    s, base = _tpl_scale(m)
+    cmap, gs, hmtx = font.getBestCmap(), font.getGlyphSet(), font["hmtx"].metrics
+    W, H = _tpl_size(len(chars))
+    ghosts = []
+    for i, ch in enumerate(chars):
+        gname = cmap.get(ord(ch))
+        path, ox = "", 0.0
+        if gname:
+            pen = SVGPathPen(gs)
+            try:
+                gs[gname].draw(pen)
+                path = pen.getCommands()
+            except Exception:
+                path = ""
+            ox = (TPL_CELL_W - hmtx.get(gname, (0, 0))[0] / s) / 2
+        ghosts.append((path, ox))
+    font.close()
+    guides = [("versal", m["capHeight"]), ("x", m["xHeight"]), ("base", 0), ("desc", m["descender"])]
+    # --- SVG ---
+    o = [f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">']
+    o.append('<g id="LetraTemplate">')
+    o.append(f'<rect x="0" y="0" width="{W}" height="{H}" fill="#FFFFFF"/>')
+    o.append(f'<text x="{TPL_MARGIN}" y="58" font-family="Arial" font-size="26" fill="{TPL_GUIDE}">Letra — template · {_xml(name)}</text>')
+    o.append(f'<text x="{TPL_MARGIN}" y="88" font-family="Arial" font-size="14" fill="{TPL_GUIDE}">Desenhe na camada Letras, dentro de cada quadro. No Illustrator, expanda os traços (Objeto › Expandir) e salve como SVG. No Photoshop, exporte um PNG do mesmo tamanho.</text>')
+    for i, ch in enumerate(chars):
+        x, y = _tpl_cell(i)
+        o.append(f'<rect x="{x}" y="{y}" width="{TPL_CELL_W}" height="{TPL_CELL_H}" fill="none" stroke="{TPL_LINE}" stroke-width="1"/>')
+        o.append(f'<text x="{x + 6}" y="{y + 18}" font-family="Arial" font-size="14" fill="{TPL_GUIDE}">{_xml(ch)}</text>')
+        path, ox = ghosts[i]
+        if path:
+            o.append(f'<path d="{path}" fill="{TPL_GHOST}" transform="matrix({1/s:.6f} 0 0 {-1/s:.6f} {x + ox:.2f} {y + base:.2f})"/>')
+        for label, v in guides:
+            gy = y + base - v / s
+            dash = '' if label == "base" else ' stroke-dasharray="3 3"'
+            o.append(f'<line x1="{x}" y1="{gy:.2f}" x2="{x + TPL_CELL_W}" y2="{gy:.2f}" stroke="{TPL_LINE}" stroke-width="{1.2 if label == "base" else 0.6}"{dash}/>')
+    o.append('</g>\n<g id="Letras"></g>\n</svg>\n')
+    svg_path = unique_path(out_dir / f"{name} - Template.svg")
+    write_text_atomic(svg_path, "\n".join(o))
+    # --- PNG (2x) ---
+    png_path = unique_path(out_dir / f"{name} - Template.png")
+    _template_png(png_path, chars, ghosts, guides, s, base, name, W, H)
+    print(json.dumps({"svg": str(svg_path), "png": str(png_path), "count": len(chars)}))
+
+
+def _tpl_font(size, ch="A"):
+    from PIL import ImageFont
+    for f in (["seguisym.ttf", "segoeui.ttf"] if ord(ch) > 0x2000 else ["arial.ttf", "segoeui.ttf"]):
+        try:
+            return ImageFont.truetype(f, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _template_png(path, chars, ghosts, guides, s, base, name, W, H):
+    from PIL import Image, ImageDraw, ImageChops
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.svgLib.path import parse_path
+    from fontTools.pens.basePen import BasePen
+    k = 2
+    img = Image.new("RGB", (W * k, H * k), "white")
+    d = ImageDraw.Draw(img)
+    d.text((TPL_MARGIN * k, 34 * k), f"Letra — template · {name}", fill=TPL_GUIDE, font=_tpl_font(26 * k))
+    d.text((TPL_MARGIN * k, 74 * k), "Desenhe numa camada acima, dentro de cada quadro, e exporte um PNG do mesmo tamanho.", fill=TPL_GUIDE, font=_tpl_font(14 * k))
+
+    class Flat(BasePen):  # achata curvas em polígonos
+        def __init__(self):
+            super().__init__(None); self.polys, self.cur = [], []
+        def _moveTo(self, p): self.cur = [p]
+        def _lineTo(self, p): self.cur.append(p)
+        def _curveToOne(self, a, b, c):
+            p0 = self.cur[-1]
+            for t in (i / 8 for i in range(1, 9)):
+                mt = 1 - t
+                self.cur.append((mt**3*p0[0] + 3*mt*mt*t*a[0] + 3*mt*t*t*b[0] + t**3*c[0], mt**3*p0[1] + 3*mt*mt*t*a[1] + 3*mt*t*t*b[1] + t**3*c[1]))
+        def _qCurveToOne(self, a, b):
+            p0 = self.cur[-1]
+            for t in (i / 6 for i in range(1, 7)):
+                mt = 1 - t
+                self.cur.append((mt*mt*p0[0] + 2*mt*t*a[0] + t*t*b[0], mt*mt*p0[1] + 2*mt*t*a[1] + t*t*b[1]))
+        def _closePath(self):
+            if len(self.cur) > 2: self.polys.append(self.cur)
+            self.cur = []
+        _endPath = _closePath
+
+    for i, ch in enumerate(chars):
+        x, y = _tpl_cell(i)
+        ghost, ox = ghosts[i]
+        if ghost:
+            pen = Flat()
+            try:
+                parse_path(ghost, pen)
+            except Exception:
+                pen.polys = []
+            size = (TPL_CELL_W * k, TPL_CELL_H * k)
+            mask = Image.new("1", size, 0)
+            for poly in pen.polys:  # par-ímpar: furos ficam vazados
+                one = Image.new("1", size, 0)
+                ImageDraw.Draw(one).polygon([((ox + px / s) * k, (base - py / s) * k) for px, py in poly], fill=1)
+                mask = ImageChops.logical_xor(mask, one)
+            img.paste(TPL_GHOST, (x * k, y * k), mask=mask)
+        d.rectangle([x * k, y * k, (x + TPL_CELL_W) * k, (y + TPL_CELL_H) * k], outline=TPL_LINE, width=2)
+        d.text(((x + 6) * k, (y + 3) * k), ch, fill=TPL_GUIDE, font=_tpl_font(14 * k, ch))
+        for label, v in guides:
+            gy = (y + base - v / s) * k
+            if label == "base":
+                d.line([x * k, gy, (x + TPL_CELL_W) * k, gy], fill=TPL_LINE, width=2)
+            else:
+                for dx in range(0, TPL_CELL_W * k, 12):
+                    d.line([x * k + dx, gy, x * k + dx + 6, gy], fill=TPL_LINE, width=1)
+    tmp = Path(str(path) + ".tmp")
+    img.save(tmp, "PNG")
+    os.replace(tmp, path)
+
+
+def _contours(rec):
+    """Separa um RecordingPen em contornos fechados."""
+    out, cur = [], []
+    for op, pts in rec.value:
+        if op == "moveTo":
+            cur = [(op, pts)]
+        elif op in ("closePath", "endPath"):
+            if cur and op == "closePath" and len(cur) > 2:
+                out.append(cur + [(op, pts)])
+            cur = []
+        elif cur:
+            cur.append((op, pts))
+    return out
+
+
+def _cell_of(pts, n):
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    if w >= TPL_CELL_W * 0.97 and h >= TPL_CELL_H * 0.9:
+        return None  # moldura da célula ou fundo
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    col, row = int((cx - TPL_MARGIN) // TPL_CELL_W), int((cy - TPL_HEADER) // TPL_CELL_H)
+    if col < 0 or col >= TPL_COLS or row < 0:
+        return None
+    i = row * TPL_COLS + col
+    return i if i < n else None
+
+
+def _finish_glyph(contours, i, s, base, upm):
+    """Leva os contornos da célula i para unidades da fonte e ajusta os espaços laterais."""
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.boundsPen import BoundsPen
+    x, y = _tpl_cell(i)
+    rec = RecordingPen()
+    tp = TransformPen(rec, (s, 0, 0, -s, -x * s, (y + base) * s))
+    for c in contours:
+        for op, pts in c:
+            getattr(tp, op)(*pts)
+    bp = BoundsPen(None)
+    rec.replay(bp)
+    if not bp.bounds:
+        return None
+    x0, _, x1, _ = bp.bounds
+    sb = round(upm * 0.05)
+    pen = SVGPathPen(None)
+    rec.replay(TransformPen(pen, (1, 0, 0, 1, sb - x0, 0)))
+    return {"path": pen.getCommands(), "advance": int(round(x1 - x0 + 2 * sb))}
+
+
+def _read_vector(file, n):
+    import xml.etree.ElementTree as ET
+    from fontTools.svgLib.path import SVGPath
+    from fontTools.pens.recordingPen import RecordingPen
+    tree = ET.parse(file)
+    root = tree.getroot()
+    # Tira o template (o Illustrator pode exportar o id como LetraTemplate_1_ etc.).
+    def strip(node):
+        for child in list(node):
+            if (child.get("id") or "").startswith("LetraTemplate") or child.tag.split("}")[-1] in ("text", "metadata"):
+                node.remove(child)
+            else:
+                strip(child)
+    strip(root)
+    W, _ = _tpl_size(n)
+    vb = (root.get("viewBox") or "").replace(",", " ").split()
+    k = W / float(vb[2]) if len(vb) == 4 and float(vb[2]) > 0 else 1.0
+    ox, oy = (float(vb[0]), float(vb[1])) if len(vb) == 4 else (0.0, 0.0)
+    rec = RecordingPen()
+    from fontTools.pens.transformPen import TransformPen
+    SVGPath.fromstring(ET.tostring(root)).draw(TransformPen(rec, (k, 0, 0, k, -ox * k, -oy * k)))
+    cells = {}
+    for c in _contours(rec):
+        pts = [p for _, ps in c for p in ps]
+        i = _cell_of(pts, n)
+        if i is not None:
+            cells.setdefault(i, []).append(c)
+    return cells
+
+
+def _read_image(file, n):
+    import numpy as np
+    from PIL import Image
+    import potrace
+    W, H = _tpl_size(n)
+    img = Image.open(file)
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGBA", img.size, "white")
+        img = Image.alpha_composite(bg, img)
+    a = np.asarray(img.convert("L"), dtype=np.float32)
+    k = img.width / W  # pixels por unidade do template
+    ink = a < 110      # o azul do template e o fantasma ficam acima disso
+    cells = {}
+    for i in range(n):
+        progress(i + 1, n, "")
+        x, y = _tpl_cell(i)
+        x0, y0 = int((x + 3) * k), int((y + TPL_LABEL) * k)
+        x1, y1 = int((x + TPL_CELL_W - 3) * k), int((y + TPL_CELL_H - 3) * k)
+        crop = ink[y0:y1, x0:x1]
+        if crop.sum() < 12:
+            continue
+        step = max(1, int(round(crop.shape[0] / 220)))  # limita o tamanho para o potrace
+        small = crop[::step, ::step] if step > 1 else crop
+        contours = []
+        for curve in potrace.Bitmap(~small).trace(turdsize=4, alphamax=1.0):
+            def tp(p):
+                return (x0 / k + p.x * step / k, y0 / k + p.y * step / k)
+            c = [("moveTo", (tp(curve.start_point),))]
+            for seg in curve.segments:
+                if seg.is_corner:
+                    c.append(("lineTo", (tp(seg.c),)))
+                    c.append(("lineTo", (tp(seg.end_point),)))
+                else:
+                    c.append(("curveTo", (tp(seg.c1), tp(seg.c2), tp(seg.end_point))))
+            c.append(("closePath", ()))
+            contours.append(c)
+        if contours:
+            cells[i] = contours
+    return cells
+
+
+def template_read(args):
+    """Lê o template preenchido (SVG ou imagem) e devolve um desenho por caractere, em unidades da fonte."""
+    data = json.loads(args.input)
+    chars = data.get("chars") or TEMPLATE_CHARS
+    file = Path(data["file"])
+    with open_face(data["source_font"], data.get("index", 0)) as font:
+        m = font_metrics(font)
+        cmap = font.getBestCmap()
+    s, base = _tpl_scale(m)
+    kind = "vector" if file.suffix.lower() == ".svg" else "image"
+    cells = _read_vector(file, len(chars)) if kind == "vector" else _read_image(file, len(chars))
+    glyphs = []
+    for i, ch in enumerate(chars):
+        g = _finish_glyph(cells[i], i, s, base, m["unitsPerEm"]) if i in cells else None
+        name = cmap.get(ord(ch)) or f"uni{ord(ch):04X}"
+        glyphs.append({"char": ch, "unicode": ord(ch), "glyph_id": name, **(g or {"path": "", "advance": 0}), "status": "ok" if g else "empty"})
+    print(json.dumps({"kind": kind, "glyphs": glyphs}))
+
+
 def main():
     parser = argparse.ArgumentParser(prog="letra-tools", description="Letra Sidecar - fontTools CLI")
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
@@ -1212,6 +1521,14 @@ def main():
     p_fi_save = subparsers.add_parser("font-info-save", help="Salvar cópia com Font Info nova")
     p_fi_save.add_argument("--input", required=True)
     p_fi_save.set_defaults(func=font_info_save)
+
+    p_tm = subparsers.add_parser("template-make", help="Gerar template de desenho")
+    p_tm.add_argument("--input", required=True)
+    p_tm.set_defaults(func=template_make)
+
+    p_tr = subparsers.add_parser("template-read", help="Ler template preenchido")
+    p_tr.add_argument("--input", required=True)
+    p_tr.set_defaults(func=template_read)
 
     # web-kit
     p_web = subparsers.add_parser("web-kit", help="Gerar kit web")
