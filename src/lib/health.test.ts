@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildQueue, issuesByPath } from './health'
+import { buildQueue, issuesByPath, oldDuplicateCopies } from './health'
 
 describe('issuesByPath', () => {
   it('marca cada caminho com o tipo de aviso', () => {
@@ -26,5 +26,19 @@ describe('buildQueue', () => {
     expect(q[0].action).toEqual({ label: 'Esconder a cópia antiga', command: 'ignore_duplicate_file', args: { fileId: 2 } })
     expect(q[0].files[0].inUse).toBe(true)
     expect(q[2].action).toBeUndefined()
+  })
+})
+
+describe('cópias duplicadas para a Lixeira', () => {
+  const d = (items: Array<[number, number]>) => ({ key: 'k', items: items.map(([fileId, mtime]) => ({ fileId, mtime, path: `C:/F${fileId}/a.ttf`, size: 1 })) })
+  it('nunca inclui a cópia mais nova de cada grupo', () => {
+    const data = { duplicates: [d([[1, 100], [2, 300], [3, 200]]), d([[4, 50], [5, 50]])] }
+    expect(oldDuplicateCopies(data).sort()).toEqual([1, 3, 5])
+  })
+  it('o aviso oferece só as antigas e mostra a mais nova como usada', () => {
+    const [issue] = buildQueue({ duplicates: [d([[1, 100], [2, 300]])], conflicts: [], corrupt: [], missing: [] })
+    expect(issue.trashFileIds).toEqual([1])
+    expect(issue.files[0].inUse).toBe(true)
+    expect(issue.files[0].path).toBe("C:/F2")
   })
 })

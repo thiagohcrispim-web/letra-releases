@@ -16,6 +16,8 @@ import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
 import { groupIndexedFaces, type IndexedFace } from '@lib/library'
 import type { Folder } from '@lib/store'
 import { refreshHealthIssues } from '@lib/health'
+import { LIBRARY_CHANGED } from '@lib/trash'
+import { runFirstAutoCollections } from '@lib/autoCollections'
 
 // Carregamentos podem se sobrepor (fim da indexação + ativação): só o mais recente vale.
 let loadSeq = 0
@@ -34,6 +36,7 @@ async function loadLibrary() {
   const grouped = groupIndexedFaces(rows, active)
   useStore.setState({ folders, families: grouped.families, favoriteFaceIds: grouped.favorites,
     activeFaceIds: active, pinnedFaceIds: new Set(entries.filter((entry) => entry.pinned).map((entry) => entry.face_id)) })
+  runFirstAutoCollections().catch(console.error)
 }
 
 function AppRoutes() {
@@ -66,6 +69,9 @@ function AppRoutes() {
       useStore.setState({ indexing: event.payload })
       if (!event.payload.running) loadLibrary().catch(console.error)
     }).then((fn) => unlisteners.push(fn)).catch(console.error)
+    const onChanged = () => { loadLibrary().catch(console.error) }
+    window.addEventListener(LIBRARY_CHANGED, onChanged)
+    unlisteners.push(() => window.removeEventListener(LIBRARY_CHANGED, onChanged))
     createEventListener('activation-changed', () => {
       loadLibrary().catch(console.error)
     }).then((fn) => unlisteners.push(fn)).catch(console.error)

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, FolderOpen, MoreHorizontal } from 'lucide-react'
+import { Check, FolderOpen, MoreHorizontal, Trash2 } from 'lucide-react'
 import { createEventListener, invokeSafe, COMMANDS } from '@lib/tauri'
-import { buildQueue, refreshHealthIssues, type HealthLists, type Issue } from '@lib/health'
+import { buildQueue, oldDuplicateCopies, refreshHealthIssues, type HealthLists, type Issue } from '@lib/health'
+import { moveDuplicatesToTrash } from '@lib/trash'
 import { useStore } from '@lib/store'
 import { PreviewText } from '../library/PreviewText'
 import './health.css'
@@ -48,6 +49,16 @@ export function Health() {
       refreshHealthIssues()
     } catch (e) { setError(String(e)) }
   }
+  const allOld = useMemo(() => (data ? oldDuplicateCopies(data) : []), [data])
+  const trash = async (fileIds: number[]) => {
+    try {
+      const r = await moveDuplicatesToTrash(fileIds)
+      if (!r) return
+      setCurrentId(null)
+      refresh()
+      refreshHealthIssues()
+    } catch (e) { setError(String(e)) }
+  }
   const skip = (issue: Issue) => { setSkipped((s) => [...s.filter((x) => x !== issue.id), issue.id]); setCurrentId(null) }
 
   const restore = (fileId: number) => invokeSafe(COMMANDS.restore_ignored_file, { fileId }).then(() => { refresh(); refreshHealthIssues() }).catch((e) => setError(String(e)))
@@ -65,6 +76,12 @@ export function Health() {
             <h1>{!data ? 'Verificando…' : queue.length ? `${queue.length} ${queue.length === 1 ? 'aviso' : 'avisos'}` : 'Tudo certo'}</h1>
             <p>{queue.length ? 'Um de cada vez. Nada é apagado sem você.' : 'Nenhuma cópia duplicada, conflito, erro ou arquivo sumido.'}</p>
           </div>
+          {allOld.length > 0 && (
+            <button type="button" className="hl-btn hl-btn--danger" onClick={() => trash(allOld).catch(console.error)}
+              title="A cópia mais nova de cada fonte continua na biblioteca. Dá para restaurar pela Lixeira.">
+              <Trash2 size={15} aria-hidden="true" /> Mover todas as cópias duplicadas para a Lixeira (<span className="num">{allOld.length.toLocaleString('pt-BR')}</span> {allOld.length === 1 ? 'arquivo' : 'arquivos'})
+            </button>
+          )}
           <MoreMenu open={more} onToggle={() => setMore(!more)} onExport={() => exportReport().catch(console.error)} />
         </div>
         {error && <p className="hl-error" role="alert">{error}</p>}
@@ -96,7 +113,12 @@ export function Health() {
               ))}
             </ul>
             <div className="hl-actions">
-              {current.action && <button type="button" className="hl-btn hl-btn--primary" onClick={() => act(current).catch(console.error)}>{current.action.label}</button>}
+              {!!current.trashFileIds?.length && (
+                <button type="button" className="hl-btn hl-btn--primary" onClick={() => trash(current.trashFileIds!).catch(console.error)}>
+                  <Trash2 size={15} aria-hidden="true" /> {current.trashFileIds.length === 1 ? 'Mover a cópia antiga para a Lixeira' : `Mover as ${current.trashFileIds.length} cópias antigas para a Lixeira`}
+                </button>
+              )}
+              {current.action && <button type="button" className={`hl-btn${current.trashFileIds?.length ? '' : ' hl-btn--primary'}`} onClick={() => act(current).catch(console.error)}>{current.trashFileIds?.length ? 'Esconder' : current.action.label}</button>}
               <button type="button" className="hl-btn" onClick={() => showFile(current.files[current.files.length - 1].path)}><FolderOpen size={15} aria-hidden="true" /> Mostrar na pasta</button>
               <span className="hl-spacer" />
               {ordered.length > 1 && <button type="button" className="hl-link" onClick={() => skip(current)}>Pular</button>}

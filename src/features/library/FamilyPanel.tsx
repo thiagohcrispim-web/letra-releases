@@ -112,7 +112,7 @@ export function FamilyPanel() {
                 ['Texto da licença', rep.license || '—'],
                 ['Formatos', family.formats.join(', ')],
                 ['Variável', family.hasVariable ? 'Sim' : 'Não'],
-                ['Acentos PT-BR', rep.scripts.includes('pt-BR') ? 'Sim' : 'Não'],
+                ['Acentos e ç', rep.scripts.includes('pt-BR') ? 'Sim' : 'Não'],
                 ['Glifos', rep.glyphCount.toLocaleString('pt-BR')],
                 ['Origem', rep.system ? 'Windows' : rep.source || 'Local'],
                 ['Arquivo', rep.filePath],

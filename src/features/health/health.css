@@ -35,6 +35,8 @@
 .hl-btn:hover { background: var(--color-bg-hover); }
 .hl-btn--primary { background: var(--color-accent); color: #000000; font-weight: 600; box-shadow: none; }
 .hl-btn--primary:hover { background: var(--color-accent-hover); }
+.hl-btn--danger { margin-left: auto; color: var(--color-danger); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-danger) 40%, transparent); }
+.hl-btn--danger:hover { background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
 .hl-link { border: 0; padding: 4px 6px; background: none; font: inherit; font-size: 13px; color: var(--color-fg-muted); cursor: pointer; border-radius: var(--r-sm); }
 .hl-link:hover { color: var(--color-fg); background: var(--color-bg-hover); }
 .hl-icon { display: flex; padding: 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--color-fg-muted); cursor: pointer; }

@@ -1,13 +1,14 @@
 import { markHintSeen } from '@lib/hints'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, Globe, Grid, List, Maximize2, Plus, Search, Settings, SlidersHorizontal, X } from 'lucide-react'
+import { ChevronRight, Globe, Grid, List, Maximize2, Plus, Search, Settings, SlidersHorizontal, Wand2, X } from 'lucide-react'
 import { useStore, type Collection } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { CommandPalette } from './CommandPalette'
 import { UpdateNotice } from './UpdateNotice'
 import { FamilyPanel } from '@features/library/FamilyPanel'
 import { Tabs } from './Tabs'
+import { AutoCollections } from './AutoCollections'
 import './layout.css'
 
 const VIEWS = [
@@ -22,6 +23,7 @@ export function Layout() {
   const rightPanelOpen = useStore((s) => s.rightPanelOpen)
   const activationError = useStore((s) => s.activationError)
   const searchQuery = useStore((s) => s.searchQuery)
+  const accentsOnly = useStore((s) => s.filters.ptBrOnly)
   const filtersOpen = useStore((s) => s.filtersOpen)
   const viewMode = useStore((s) => s.viewMode)
   const location = useLocation()
@@ -113,6 +115,11 @@ export function Layout() {
                 spellCheck={false}
               />
               {!searchQuery && <span className="num" aria-hidden="true">Ctrl F</span>}
+              <button type="button" className="app-search__filter app-search__cedilla tip" data-tip="Só fontes com acentos e ç (ÁÃÇÉÊÕ…)"
+                aria-label="Só fontes com acentos e ç" aria-pressed={accentsOnly}
+                onClick={() => { useStore.getState().setFilters({ ptBrOnly: !accentsOnly }); if (!onLibrary) navigate('/') }}>
+                Ç
+              </button>
               <button type="button" className="app-search__filter tip" data-tip="Filtros" aria-label="Filtros" aria-pressed={filtersOpen}
                 onClick={() => { useStore.setState({ filtersOpen: !filtersOpen }); if (!onLibrary) navigate('/') }}>
                 <SlidersHorizontal size={15} aria-hidden="true" />
@@ -171,6 +178,7 @@ function Sidebar() {
         <div className="side-group">
           {collections.slice(0, 3).map((c) => <CollectionItem key={c.id} collection={c} />)}
           {collections.length === 0 && <p className="side-note">Arraste fontes para uma coleção</p>}
+          {collections.length === 0 && <CollectionActions />}
         </div>
       )}
 
@@ -274,7 +282,24 @@ function AllCollections() {
         {manualShown.map((c) => <CollectionItem key={c.id} collection={c} />)}
         {smartShown.length + manualShown.length === 0 && <p className="side-note">{q ? 'Nenhuma coleção com esse nome' : 'Nenhuma coleção ainda'}</p>}
       </div>
-      <button type="button" className="side-item side-item--muted" onClick={() => navigate('/collections')}><Plus size={14} aria-hidden="true" /> Nova coleção</button>
+      <CollectionActions />
+    </div>
+  )
+}
+
+/** + Nova coleção (em destaque) e + Coleções automáticas (pelas pastas numeradas). */
+function CollectionActions() {
+  const navigate = useNavigate()
+  const [auto, setAuto] = useState(false)
+  return (
+    <div className="side-actions">
+      <button type="button" className="side-new" onClick={() => navigate('/collections')}>
+        <span className="side-new__plus" aria-hidden="true"><Plus size={14} strokeWidth={2.25} /></span> Nova coleção
+      </button>
+      <button type="button" className="side-item side-item--muted" onClick={() => setAuto(true)}>
+        <Wand2 size={14} aria-hidden="true" /> Coleções automáticas
+      </button>
+      {auto && <AutoCollections onClose={() => setAuto(false)} />}
     </div>
   )
 }

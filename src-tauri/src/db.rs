@@ -457,6 +457,15 @@ impl Database {
     pub async fn add_face_to_collection(&self, collection_id: i64, face_id: i64) -> Result<()> {
         self.with_connection(move |conn| { conn.execute("INSERT OR IGNORE INTO collection_faces (collection_id, face_id) VALUES (?, ?)", params![collection_id, face_id])?; Ok(()) }).await
     }
+    /// Várias faces de uma vez, numa transação só (coleções automáticas com milhares de fontes).
+    pub async fn add_faces_to_collection(&self, collection_id: i64, face_ids: Vec<i64>) -> Result<usize> {
+        self.with_transaction(move |tx| {
+            let mut stmt = tx.prepare("INSERT OR IGNORE INTO collection_faces (collection_id, face_id) VALUES (?, ?)")?;
+            let mut n = 0;
+            for id in face_ids { n += stmt.execute(params![collection_id, id])?; }
+            Ok(n)
+        }).await
+    }
     pub async fn remove_face_from_collection(&self, collection_id: i64, face_id: i64) -> Result<()> {
         self.with_connection(move |conn| { conn.execute("DELETE FROM collection_faces WHERE collection_id = ? AND face_id = ?", params![collection_id, face_id])?; Ok(()) }).await
     }
@@ -881,6 +890,29 @@ mod first_run_tests {
         assert!(system_ids.contains(&face_ids[1]));
         let summary = db.library_summary().await?;
         assert_eq!((summary.faces, summary.families, summary.warnings), (2, 2, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn varias_faces_entram_numa_colecao_de_uma_vez() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = Database::new(&tmp.path().join("test.db")).await?;
+        let folder = db.add_folder("C:/f", true).await?;
+        let ids = db.with_connection(move |conn| {
+            let mut ids = Vec::new();
+            for name in ["a.ttf", "b.ttf", "c.ttf"] {
+                conn.execute("INSERT INTO files (folder_id, path, size, mtime, hash, format, status) VALUES (?, ?, 1, 1, ?, 'ttf', 'ok')", params![folder, name, name])?;
+                let file = conn.last_insert_rowid();
+                conn.execute("INSERT INTO faces (file_id, face_index, family, subfamily, full_name, postscript_name) VALUES (?, 0, ?, 'Regular', ?, ?)", params![file, name, name, name])?;
+                ids.push(conn.last_insert_rowid());
+            }
+            Ok(ids)
+        }).await?;
+        let c = db.create_collection("01. Serif", "#000000", None).await?;
+        assert_eq!(db.add_faces_to_collection(c, ids.clone()).await?, 3);
+        // Repetir não duplica.
+        assert_eq!(db.add_faces_to_collection(c, ids).await?, 0);
+        assert_eq!(db.collection_face_ids(c).await?.len(), 3);
         Ok(())
     }
 }

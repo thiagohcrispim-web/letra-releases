@@ -248,6 +248,11 @@ pub async fn list_collections(state: State<'_, AppState>) -> Result<Vec<crate::d
 }
 
 #[command]
+pub async fn add_faces_to_collection(state: State<'_, AppState>, collection_id: i64, face_ids: Vec<i64>) -> Result<usize, String> {
+    state.db.add_faces_to_collection(collection_id, face_ids).await.map_err(|e| e.to_string())
+}
+
+#[command]
 pub async fn add_face_to_collection(state: State<'_, AppState>, collection_id: i64, face_id: i64) -> Result<(), String> {
     state.db.add_face_to_collection(collection_id, face_id).await.map_err(|e| e.to_string())
 }
@@ -820,4 +825,22 @@ pub async fn apply_auto_tags(state: State<'_, AppState>, names: Vec<String>) -> 
 #[command]
 pub async fn clear_auto_tags(state: State<'_, AppState>) -> Result<usize, String> {
     state.db.clear_auto_tags().await.map_err(|e| e.to_string())
+}
+
+/// Move para a Lixeira do Windows os arquivos das faces (com as recusas de segurança de trash.rs).
+#[command]
+pub async fn trash_faces(state: State<'_, AppState>, face_ids: Vec<i64>) -> Result<crate::trash::TrashReport, String> {
+    state.db.with_connection(move |c| {
+        let plan = crate::trash::plan_faces(c, &face_ids)?;
+        crate::trash::execute(c, plan, &crate::trash::to_recycle_bin)
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Move para a Lixeira cópias duplicadas; a cópia idêntica mais nova sempre fica.
+#[command]
+pub async fn trash_duplicate_copies(state: State<'_, AppState>, file_ids: Vec<i64>) -> Result<crate::trash::TrashReport, String> {
+    state.db.with_connection(move |c| {
+        let plan = crate::trash::plan_duplicates(c, &file_ids, &|p| std::path::Path::new(p).exists())?;
+        crate::trash::execute(c, plan, &crate::trash::to_recycle_bin)
+    }).await.map_err(|e| e.to_string())
 }

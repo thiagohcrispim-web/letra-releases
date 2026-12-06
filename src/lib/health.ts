@@ -50,6 +50,18 @@ export interface Issue {
   desc: string
   files: IssueFile[]
   action?: IssueAction
+  /** Duplicadas: arquivos das cópias antigas que podem ir para a Lixeira (a mais nova fica). */
+  trashFileIds?: number[]
+}
+
+/** Grupo de duplicadas com a cópia mais nova primeiro (empate: a que veio antes fica). */
+function newestFirst<T extends { mtime: number }>(items: T[]): T[] {
+  return items.map((f, i) => [f, i] as const).sort((a, b) => b[0].mtime - a[0].mtime || a[1] - b[1]).map(([f]) => f)
+}
+
+/** Todas as cópias antigas de todos os grupos: nunca inclui a mais nova de cada grupo. */
+export function oldDuplicateCopies(data: Pick<HealthLists, 'duplicates'>): number[] {
+  return data.duplicates.flatMap((g) => newestFirst(g.items).slice(1).map((f) => f.fileId))
 }
 
 const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, '')
@@ -60,13 +72,15 @@ const folderOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '')
 export function buildQueue(data: Lists): Issue[] {
   const out: Issue[] = []
   for (const g of data.duplicates) {
-    const [keep, ...rest] = g.items
+    const items = newestFirst(g.items)
+    const [keep, ...rest] = items
     if (!keep) continue
     out.push({
       id: `dup:${g.key}`, kind: 'duplicate', title: fileName(keep.path),
       desc: rest.length === 1 ? 'O mesmo arquivo está em duas pastas. A biblioteca usa a cópia mais nova.' : `O mesmo arquivo está em ${rest.length + 1} pastas. A biblioteca usa a cópia mais nova.`,
-      files: g.items.map((f, i) => ({ path: folderOf(f.path), meta: [day(f.mtime), i === 0 ? 'usada' : ''].filter(Boolean).join(' · '), inUse: i === 0 })),
+      files: items.map((f, i) => ({ path: folderOf(f.path), meta: [day(f.mtime), i === 0 ? 'usada' : ''].filter(Boolean).join(' · '), inUse: i === 0 })),
       action: rest.length === 1 ? { label: 'Esconder a cópia antiga', command: 'ignore_duplicate_file', args: { fileId: rest[0].fileId } } : undefined,
+      trashFileIds: rest.map((f) => f.fileId),
     })
   }
   for (const g of data.conflicts) {

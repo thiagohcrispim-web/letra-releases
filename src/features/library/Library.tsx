@@ -5,6 +5,7 @@ import { Pin, Star, FolderPlus, X, ChevronDown, ChevronRight } from 'lucide-reac
 import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { moveFacesToTrash } from '@lib/trash'
 import { FilterChips } from './FilterChips'
 import { PreviewText } from './PreviewText'
 import { displayFormat, filterFamilies, hasActiveFilters, representativeFace } from './filtering'
@@ -276,6 +277,12 @@ export function Library() {
                   {item('Converter…', () => sendToConverter(menu.ids), `${menu.ids.length}`)}
                   {item('Abrir no Studio', () => openInStudio(menu.ids))}
                   {item('Mostrar na pasta', () => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) })}
+                  <span className="lib-menu__sep" aria-hidden="true" />
+                  {item('Mover para a Lixeira…', () => {
+                    const ids = menu.ids
+                    setMenu(null)
+                    moveFacesToTrash(ids, ids.length === 1 ? 'esta fonte' : `${ids.length} fontes`).catch((e) => window.alert(String(e)))
+                  }, undefined, { className: 'lib-menu__danger' })}
                 </>
               )
             })()}

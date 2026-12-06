@@ -85,6 +85,9 @@ export const COMMANDS = {
 
   // Collections
   create_collection: 'create_collection',
+  add_faces_to_collection: 'add_faces_to_collection',
+  trash_faces: 'trash_faces',
+  trash_duplicate_copies: 'trash_duplicate_copies',
   update_collection: 'update_collection',
   delete_collection: 'delete_collection',
   list_collections: 'list_collections',

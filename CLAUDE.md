@@ -12,6 +12,10 @@ O plano completo está em Letra.md. Leia antes de qualquer fase.
 
 ## Regras invioláveis
 1. Nunca alterar, mover ou apagar arquivos de fonte originais do usuário.
+   Exceção única (aprovada em 05/12/2026): "Mover para a Lixeira" — só para a Lixeira do Windows
+   (restaurável), nunca exclusão definitiva; sempre com confirmação; nunca fontes do sistema nem arquivos
+   fora das pastas adicionadas; nas duplicadas, a cópia mais nova sempre fica e só vão cópias idênticas
+   (mesmo hash). Código em src-tauri/src/trash.rs.
 2. Nunca instalar fontes em C:\Windows\Fonts.
 3. Nenhum trabalho pesado na thread da interface. Use comandos async + eventos de progresso.
 4. Fonte inválida nunca pode causar crash: marcar como corrupt e seguir.
@@ -123,6 +127,10 @@ npm run lint                                      # 0 erros esperados
   feitas. C (lista com fios, título da vista, menu com atalhos e submenu de coleções, interruptor verde),
   D (Conversor com presets Para o site / Para o cliente / Personalizado e tela de fim), E (Saúde um aviso por vez
   com fila) e F (páginas sem cartões) também feitas. Falta testar tudo no app real.
+
+- Pós-v2 (feito, falta testar no app real): tags e coleções automáticas na 1ª leitura (uma vez só, chave
+  auto_collections_done; só pastas numeradas viram coleção), "Mover para a Lixeira" no menu da fonte, na Saúde
+  (por aviso e "todas as cópias duplicadas") e filtro "Com acentos e ç" com botão Ç ao lado da busca.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

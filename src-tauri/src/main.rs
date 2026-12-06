@@ -12,6 +12,7 @@ mod sidecar;
 mod system;
 mod online;
 mod autotag;
+mod trash;
 #[cfg(test)]
 mod perf_bench;
 
@@ -162,6 +163,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::delete_collection,
             commands::list_collections,
             commands::add_face_to_collection,
+            commands::add_faces_to_collection,
+            commands::trash_faces,
+            commands::trash_duplicate_copies,
             commands::remove_face_from_collection,
             // Tags / Favorites
             commands::add_tag,
