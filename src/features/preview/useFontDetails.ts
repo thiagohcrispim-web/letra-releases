@@ -7,6 +7,12 @@ export interface FontDetails {
   axes: { tag: string; name: string; min: number; default: number; max: number }[]
   instances: { name: string; coords: number[] }[]
   features: string[]
+  names: {
+    copyright?: string | null; version?: string | null; trademark?: string | null; manufacturer?: string | null
+    designer?: string | null; description?: string | null; vendorUrl?: string | null; designerUrl?: string | null
+    license?: string | null; licenseUrl?: string | null
+  }
+  embedding: number | null
 }
 
 const cache = new Map<number, FontDetails>()

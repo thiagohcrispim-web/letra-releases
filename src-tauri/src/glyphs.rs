@@ -30,6 +30,26 @@ pub struct FontDetails {
     pub instances: Vec<Instance>,
     /// Tags de recursos GSUB/GPOS (liga, smcp, onum, ss01…), sem repetição.
     pub features: Vec<String>,
+    /// Textos da tabela name para o painel "+ Info".
+    pub names: FontNames,
+    /// fsType da OS/2 (permissão de embutir); None se a fonte não tem OS/2.
+    pub embedding: Option<u16>,
+}
+
+/// Textos de identidade e licença guardados dentro da fonte (tabela name).
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FontNames {
+    pub copyright: Option<String>,
+    pub version: Option<String>,
+    pub trademark: Option<String>,
+    pub manufacturer: Option<String>,
+    pub designer: Option<String>,
+    pub description: Option<String>,
+    pub vendor_url: Option<String>,
+    pub designer_url: Option<String>,
+    pub license: Option<String>,
+    pub license_url: Option<String>,
 }
 
 fn name_of(font: &FontRef<'_>, id: NameId) -> Option<String> {
@@ -94,7 +114,21 @@ pub fn font_details(bytes: &[u8], index: u32) -> Result<FontDetails, String> {
         features.extend(list.feature_records().iter().map(|r| r.feature_tag().to_string()));
     }
 
-    Ok(FontDetails { codepoints: codepoints(&font), axes, instances, features: features.into_iter().collect() })
+    let n = |id: NameId| name_of(&font, id).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let names = FontNames {
+        copyright: n(NameId::COPYRIGHT_NOTICE),
+        version: n(NameId::VERSION_STRING),
+        trademark: n(NameId::TRADEMARK),
+        manufacturer: n(NameId::MANUFACTURER),
+        designer: n(NameId::DESIGNER),
+        description: n(NameId::DESCRIPTION),
+        vendor_url: n(NameId::VENDOR_URL),
+        designer_url: n(NameId::DESIGNER_URL),
+        license: n(NameId::LICENSE_DESCRIPTION),
+        license_url: n(NameId::LICENSE_URL),
+    };
+    let embedding = font.os2().ok().map(|o| o.fs_type());
+    Ok(FontDetails { codepoints: codepoints(&font), axes, instances, features: features.into_iter().collect(), names, embedding })
 }
 
 /// A face tem todos os caracteres do texto? (espaços e quebras não contam)

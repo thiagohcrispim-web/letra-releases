@@ -52,6 +52,31 @@ class SidecarTests(unittest.TestCase):
         self.assertTrue((self.root/'saída/index.html').exists())
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.digest)
 
+    def test_font_info_salva_copia_e_nao_toca_no_original(self):
+        r = self.run_command('font-info', {'source_font': str(self.source)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        info = json.loads(r.stdout)
+        self.assertIn('family', info['names'])
+        upm = info['metrics']['upm']
+        changes = {'names': {'family': 'Probe Editada', 'description': '', 'designer': 'Fulana'},
+                   'metrics': {'upm': upm * 2, 'lineGap': 100, 'weight': 700}, 'embedding': 4}
+        r = self.run_command('font-info-save', {'source_font': str(self.source), 'output_dir': str(self.root/'Editadas'), 'changes': changes})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = Path(json.loads(r.stdout)['output'])
+        self.assertTrue(out.exists())
+        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.digest)
+        font = TTFont(out)
+        self.assertEqual(font['head'].unitsPerEm, upm * 2)
+        self.assertEqual(font['OS/2'].usWeightClass, 700)
+        self.assertEqual(font['OS/2'].fsType, 4)
+        self.assertEqual(font['hhea'].lineGap, 100)
+        self.assertEqual(font['name'].getDebugName(9), 'Fulana')
+        self.assertIsNone(font['name'].getDebugName(10))
+        self.assertIn('Probe Editada', font['name'].getDebugName(1) or font['name'].getDebugName(16))
+        # Salvar de novo não sobrescreve.
+        r2 = self.run_command('font-info-save', {'source_font': str(self.source), 'output_dir': str(self.root/'Editadas'), 'changes': changes})
+        self.assertNotEqual(json.loads(r2.stdout)['output'], str(out))
+
     def test_never_overwrites(self):
         # Saída ao lado do original: vai para "Letra Convertidas", o original fica intacto.
         beside = self.convert(output_dir=None, formats=['ttf'])

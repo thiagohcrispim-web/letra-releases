@@ -844,3 +844,36 @@ pub async fn trash_duplicate_copies(state: State<'_, AppState>, file_ids: Vec<i6
         crate::trash::execute(c, plan, &crate::trash::to_recycle_bin)
     }).await.map_err(|e| e.to_string())
 }
+
+/// Pasta das cópias editadas na Font Info: Documentos\Letra – Editadas.
+fn edited_fonts_dir() -> Result<PathBuf, String> {
+    let home = std::env::var_os("USERPROFILE").ok_or("Pasta do usuário não encontrada")?;
+    Ok(PathBuf::from(home).join("Documents").join("Letra – Editadas"))
+}
+
+/// Font Info de uma face, lida do arquivo pelo fontTools.
+#[command]
+pub async fn get_font_info(state: State<'_, AppState>, face_id: i64) -> Result<serde_json::Value, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .font_info(PathBuf::from(path), face.face_index as i64).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Salva uma cópia com a Font Info mudada em Documentos\Letra – Editadas e põe na biblioteca.
+/// O arquivo original nunca é alterado (regra nº 1).
+#[command]
+pub async fn save_font_info_copy(state: State<'_, AppState>, face_id: i64, format: String, changes: serde_json::Value) -> Result<String, String> {
+    if !matches!(format.as_str(), "original" | "woff" | "woff2") { return Err("Formato inválido".into()); }
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada no banco")?;
+    let source = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    let folder = edited_fonts_dir()?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let out = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .font_info_save(PathBuf::from(&source), face.face_index as i64, folder.clone(), format, changes).await.map_err(|e| format!("{e:#}"))?;
+    if out == PathBuf::from(&source) { return Err("O destino não pode ser o original".into()); }
+    let license = face.license.clone().unwrap_or_else(|| "Verificar licença".into());
+    crate::online::import_files(&state.db, &folder, vec![out.clone()], "Font Info", &license).await.map_err(|e| format!("{e:#}"))?;
+    refresh_watchers(&state).await?;
+    Ok(out.to_string_lossy().into_owned())
+}

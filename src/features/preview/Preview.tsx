@@ -7,6 +7,7 @@ import { Button } from '@components'
 import { useStore, type FontFace } from '@lib/store'
 import { representativeFace } from '../library/filtering'
 import { useFontDetails, useLoadedFamily } from './useFontDetails'
+import { FEATURE_LABEL } from '@lib/fontInfo'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { hex, type StudioFont } from '../studio/svgGlyph'
 import '../pages.css'
@@ -14,13 +15,6 @@ import './preview.css'
 
 type Tab = 'test' | 'compare' | 'glyphs'
 
-/** Recursos OpenType com nome em português; os demais (ssXX, cvXX…) aparecem pela tag. */
-const FEATURE_LABEL: Record<string, string> = {
-  liga: 'Ligaduras', dlig: 'Ligaduras discricionárias', calt: 'Alternativas contextuais', salt: 'Alternativas estilísticas',
-  swsh: 'Floreios', smcp: 'Versaletes', c2sc: 'Maiúsculas em versalete', onum: 'Números old-style', lnum: 'Números alinhados',
-  tnum: 'Números tabulares', pnum: 'Números proporcionais', frac: 'Frações', zero: 'Zero cortado', sups: 'Sobrescrito', subs: 'Subscrito',
-  case: 'Formas para maiúsculas', ordn: 'Ordinais', kern: 'Kerning',
-}
 /** Recursos que o navegador liga sozinho: o interruptor começa ligado. */
 const DEFAULT_ON = new Set(['liga', 'calt', 'kern'])
 

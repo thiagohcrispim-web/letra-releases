@@ -322,7 +322,7 @@ const defaultFilters: LibraryFilters = {
 }
 
 const defaultState: Omit<AppState, keyof AppActions> = {
-  theme: 'system',
+  theme: 'light', // Começa claro; escuro ou do Windows só se a pessoa escolher.
   sidebarCollapsed: false,
   rightPanelOpen: false,
   rightPanelTab: 'glyphs',
@@ -684,7 +684,7 @@ export const usePreview = () =>
 
 // Preferências da Biblioteca guardadas entre aberturas (só interface; nada de dados de fontes).
 const PREFS_KEY = 'letra.prefs.v1'
-const PREF_FIELDS = ['previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
+const PREF_FIELDS = ['theme', 'previewSize', 'viewMode', 'groupBy', 'sortBy', 'customPreviewTexts'] as const
 type Prefs = Partial<Pick<AppState, typeof PREF_FIELDS[number]>>
 
 try {

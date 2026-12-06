@@ -605,6 +605,174 @@ def normalize_font(args):
     print(json.dumps({"output": data["output"]}))
 
 
+# ============================================================
+# FONT INFO (ler e salvar CÓPIA com nomes e métricas novos)
+# ============================================================
+
+# Campo da interface -> nameID da tabela name.
+NAME_IDS = {
+    "copyright": 0, "family": 1, "style": 2, "uniqueId": 3, "fullName": 4, "version": 5, "postscript": 6,
+    "trademark": 7, "manufacturer": 8, "designer": 9, "description": 10, "manufacturerUrl": 11,
+    "designerUrl": 12, "license": 13, "licenseUrl": 14,
+}
+
+
+def _name(font, name_id):
+    rec = font["name"].getName(name_id, 3, 1, 0x409) or font["name"].getName(name_id, 1, 0, 0)
+    if rec is None:
+        rec = next((r for r in font["name"].names if r.nameID == name_id), None)
+    try:
+        return rec.toUnicode().strip() if rec else ""
+    except Exception:
+        return ""
+
+
+def read_font_info_data(font):
+    os2 = font["OS/2"] if "OS/2" in font else None
+    hhea, post, head = font["hhea"], font["post"], font["head"]
+    names = {k: _name(font, i) for k, i in NAME_IDS.items()}
+    # Nomes tipográficos (16/17) valem mais que 1/2 quando existem.
+    names["family"] = _name(font, 16) or names["family"]
+    names["style"] = _name(font, 17) or names["style"]
+    return {
+        "names": names,
+        "panose": [getattr(os2.panose, f) for f in ("bFamilyType", "bSerifStyle", "bWeight", "bProportion", "bContrast",
+                   "bStrokeVariation", "bArmStyle", "bLetterForm", "bMidline", "bXHeight")] if os2 else [0] * 10,
+        "metrics": {
+            "upm": head.unitsPerEm,
+            "ascent": os2.sTypoAscender if os2 else hhea.ascent,
+            "descent": os2.sTypoDescender if os2 else hhea.descent,
+            "capHeight": getattr(os2, "sCapHeight", 0) if os2 else 0,
+            "xHeight": getattr(os2, "sxHeight", 0) if os2 else 0,
+            "lineGap": os2.sTypoLineGap if os2 else hhea.lineGap,
+            "weight": os2.usWeightClass if os2 else 400,
+            "width": os2.usWidthClass if os2 else 5,
+            "italicAngle": float(post.italicAngle),
+            "underlinePosition": post.underlinePosition,
+            "underlineThickness": post.underlineThickness,
+            "strikeoutPosition": os2.yStrikeoutPosition if os2 else 0,
+            "strikeoutSize": os2.yStrikeoutSize if os2 else 0,
+        },
+        "embedding": os2.fsType if os2 else None,
+        "isCff": "CFF " in font or "CFF2" in font,
+        "isVariable": "fvar" in font,
+    }
+
+
+def font_info_read(args):
+    data = json.loads(args.input)
+    font = open_face(data["source_font"], data.get("index", 0))
+    print(json.dumps(read_font_info_data(font), ensure_ascii=False))
+
+
+def _set_name(font, name_id, value):
+    table = font["name"]
+    value = (value or "").strip()
+    if not value:
+        table.removeNames(nameID=name_id)
+        return
+    platforms = {(r.platformID, r.platEncID, r.langID) for r in table.names if r.nameID == name_id} or {(3, 1, 0x409)}
+    for plat in platforms:
+        if plat[0] == 1:
+            try:
+                value.encode("mac_roman")
+            except UnicodeEncodeError:
+                continue
+        table.setName(value, name_id, *plat)
+    if not any(r.nameID == name_id and r.platformID == 3 for r in table.names):
+        table.setName(value, name_id, 3, 1, 0x409)
+
+
+def apply_font_info(font, changes):
+    """Aplica só os campos mudados. Unidades por em mudam escalando a fonte inteira."""
+    metrics = dict(changes.get("metrics") or {})
+    if "upm" in metrics:
+        new_upm = int(metrics.pop("upm"))
+        if not 16 <= new_upm <= 16384:
+            raise ValueError("Unidades por em devem ficar entre 16 e 16384")
+        if new_upm != font["head"].unitsPerEm:
+            from fontTools.ttLib.scaleUpem import scale_upem
+            scale_upem(font, new_upm)
+
+    names = changes.get("names") or {}
+    for key, value in names.items():
+        if key not in NAME_IDS:
+            continue
+        nid = NAME_IDS[key]
+        if key == "postscript":
+            value = re.sub(r"[^A-Za-z0-9-]", "", value or "")[:63]
+        if key in ("family", "style"):
+            typo = 16 if key == "family" else 17
+            if _name(font, typo):
+                _set_name(font, typo, value)
+            if key == "style" and _name(font, typo):
+                continue  # 2 fica "Regular/Bold/Italic" quando há nome tipográfico
+        _set_name(font, nid, value)
+
+    os2 = font["OS/2"] if "OS/2" in font else None
+    hhea, post = font["hhea"], font["post"]
+    m = {k: v for k, v in metrics.items() if v is not None}
+    if "ascent" in m:
+        hhea.ascent = int(m["ascent"])
+        if os2:
+            os2.sTypoAscender = int(m["ascent"]); os2.usWinAscent = max(0, int(m["ascent"]))
+    if "descent" in m:
+        d = -abs(int(m["descent"]))
+        hhea.descent = d
+        if os2:
+            os2.sTypoDescender = d; os2.usWinDescent = abs(d)
+    if "lineGap" in m:
+        hhea.lineGap = max(0, int(m["lineGap"]))
+        if os2:
+            os2.sTypoLineGap = max(0, int(m["lineGap"]))
+    if "italicAngle" in m:
+        post.italicAngle = float(m["italicAngle"])
+    if "underlinePosition" in m: post.underlinePosition = int(m["underlinePosition"])
+    if "underlineThickness" in m: post.underlineThickness = max(0, int(m["underlineThickness"]))
+    if os2:
+        if "capHeight" in m:
+            if os2.version < 2: os2.version = 2; os2.sxHeight = getattr(os2, "sxHeight", 0); os2.usDefaultChar = 0; os2.usBreakChar = 32; os2.usMaxContext = 0
+            os2.sCapHeight = int(m["capHeight"])
+        if "xHeight" in m:
+            if os2.version < 2: os2.version = 2; os2.sCapHeight = getattr(os2, "sCapHeight", 0); os2.usDefaultChar = 0; os2.usBreakChar = 32; os2.usMaxContext = 0
+            os2.sxHeight = int(m["xHeight"])
+        if "weight" in m: os2.usWeightClass = min(1000, max(1, int(m["weight"])))
+        if "width" in m: os2.usWidthClass = min(9, max(1, int(m["width"])))
+        if "strikeoutPosition" in m: os2.yStrikeoutPosition = int(m["strikeoutPosition"])
+        if "strikeoutSize" in m: os2.yStrikeoutSize = max(0, int(m["strikeoutSize"]))
+        if changes.get("panose"):
+            vals = [int(v) for v in changes["panose"]][:10]
+            for f, v in zip(("bFamilyType", "bSerifStyle", "bWeight", "bProportion", "bContrast",
+                             "bStrokeVariation", "bArmStyle", "bLetterForm", "bMidline", "bXHeight"), vals):
+                setattr(os2.panose, f, max(0, min(255, v)))
+        if changes.get("embedding") is not None:
+            os2.fsType = int(changes["embedding"]) & 0x030E
+    return font
+
+
+def font_info_save(args):
+    """Salva uma CÓPIA nova com a Font Info mudada. O original nunca é tocado."""
+    data = json.loads(args.input)
+    source = Path(data["source_font"])
+    font = open_face(source, data.get("index", 0))
+    apply_font_info(font, data.get("changes") or {})
+    fmt = (data.get("format") or "original").lower()
+    if fmt in ("woff", "woff2"):
+        font.flavor = fmt
+        ext = fmt
+    else:
+        font.flavor = None
+        ext = "otf" if ("CFF " in font or "CFF2" in font) else "ttf"
+    out_dir = Path(data["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base = re.sub(r'[<>:"/\\|?*]+', "_", f"{_name(font, 16) or _name(font, 1)}-{_name(font, 17) or _name(font, 2)}").strip(" .") or "Fonte"
+    target = unique_path(out_dir / f"{base}.{ext}")
+    if target.resolve() == source.resolve():
+        raise ValueError("O destino não pode ser o arquivo original")
+    save_font_atomic(font, target)
+    print(json.dumps({"output": str(target)}, ensure_ascii=False))
+
+
 def main():
     parser = argparse.ArgumentParser(prog="letra-tools", description="Letra Sidecar - fontTools CLI")
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
@@ -644,6 +812,14 @@ def main():
     p_dafont.add_argument("--input", required=True)
     p_dafont.set_defaults(func=import_dafont)
     
+    p_fi_read = subparsers.add_parser("font-info", help="Ler a Font Info")
+    p_fi_read.add_argument("--input", required=True)
+    p_fi_read.set_defaults(func=font_info_read)
+
+    p_fi_save = subparsers.add_parser("font-info-save", help="Salvar cópia com Font Info nova")
+    p_fi_save.add_argument("--input", required=True)
+    p_fi_save.set_defaults(func=font_info_save)
+
     # web-kit
     p_web = subparsers.add_parser("web-kit", help="Gerar kit web")
     p_web.add_argument("--input", required=True)

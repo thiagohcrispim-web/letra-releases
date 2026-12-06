@@ -87,6 +87,8 @@ export const COMMANDS = {
   create_collection: 'create_collection',
   add_faces_to_collection: 'add_faces_to_collection',
   trash_faces: 'trash_faces',
+  get_font_info: 'get_font_info',
+  save_font_info_copy: 'save_font_info_copy',
   trash_duplicate_copies: 'trash_duplicate_copies',
   update_collection: 'update_collection',
   delete_collection: 'delete_collection',

@@ -33,6 +33,6 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // O Rust compila em src-tauri/target; vigiar lá trava o Vite (EBUSY no .exe em uso).
-    watch: { ignored: ['**/src-tauri/**', '**/release/**'] },
+    watch: { ignored: ['**/src-tauri/**', '**/release/**', '**/sidecar/**'] },
   },
 })

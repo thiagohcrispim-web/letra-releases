@@ -6,6 +6,7 @@ import { Button } from '@components'
 import { useStore, type FamilyGroup } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { moveFacesToTrash } from '@lib/trash'
+import { FontInfo } from './FontInfo'
 import { FilterChips } from './FilterChips'
 import { PreviewText } from './PreviewText'
 import { displayFormat, filterFamilies, hasActiveFilters, representativeFace } from './filtering'
@@ -139,6 +140,7 @@ export function Library() {
   const menuRef = useRef<HTMLDivElement>(null)
   // Faces abertas no seletor de tags (null = fechado).
   const [tagIds, setTagIds] = useState<number[] | null>(null)
+  const [infoId, setInfoId] = useState<number | null>(null)
   const [subOpen, setSubOpen] = useState(false)
   const closeMenu = useCallback(() => { setMenu(null); setSubOpen(false) }, [])
   useFocusTrap(menuRef, menu !== null, closeMenu)
@@ -208,6 +210,11 @@ export function Library() {
       // T: tags das selecionadas.
       e.preventDefault()
       setTagIds(selectedFaceIds())
+    } else if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey) {
+      // I: + Info da primeira selecionada.
+      e.preventDefault()
+      const [first] = selectedFaceIds()
+      if (first != null) setInfoId(first)
     } else if (e.key === ' ') {
       // Espaço: ativa as selecionadas; se todas já estão ativas, desativa.
       e.preventDefault()
@@ -276,6 +283,7 @@ export function Library() {
                   {item('Comparar', () => compareFamilies(menu.ids))}
                   {item('Converter…', () => sendToConverter(menu.ids), `${menu.ids.length}`)}
                   {item('Abrir no Studio', () => openInStudio(menu.ids))}
+                  {menu.ids.length === 1 && item('+ Info', () => { setInfoId(menu.ids[0]); setMenu(null) }, 'I')}
                   {item('Mostrar na pasta', () => { invokeSafe(COMMANDS.show_face_in_folder, { faceId: menu.ids[0] }).catch(console.error); setMenu(null) })}
                   <span className="lib-menu__sep" aria-hidden="true" />
                   {item('Mover para a Lixeira…', () => {
@@ -292,6 +300,7 @@ export function Library() {
       {families.length > 0 && <Hint />}
       {searchQuery.trim().length >= 2 && <AlsoOnline query={searchQuery} />}
       {tagIds && <TagPicker faceIds={tagIds} onClose={() => setTagIds(null)} />}
+      {infoId != null && <FontInfo faceId={infoId} onClose={() => setInfoId(null)} />}
       {filtersOpen && <FilterChips resultCount={filtered.length} />}
 
       {families.length > 0 && <ViewTitle

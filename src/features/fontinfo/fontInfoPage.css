@@ -1,0 +1,41 @@
+/* Font Info: formulário com explicação em cada campo e coluna de salvar. */
+.fip-head { display: flex; align-items: flex-start; gap: 12px; }
+.fip-head h1 { margin: 0; }
+.fip-back { display: flex; padding: 8px; margin-top: 2px; border-radius: var(--r-sm); color: var(--color-fg-muted); }
+.fip-back:hover { background: var(--color-bg-hover); color: var(--color-fg); }
+.fip-muted { margin: 4px 0 0; font-size: 13px; color: var(--color-fg-muted); }
+.fip-error { color: var(--color-danger); font-size: 13px; }
+.fip-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 40px; align-items: start; margin-top: 16px; }
+.fip-main section { padding: 20px 0 28px; box-shadow: inset 0 -1px 0 var(--line); }
+.fip-main section:last-child { box-shadow: none; }
+.fip-main h2 { margin: 0 0 4px; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.fip-intro { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--color-fg-muted); max-width: 640px; }
+.fip-field { display: grid; grid-template-columns: 200px minmax(0, 360px); column-gap: 16px; row-gap: 3px; padding: 8px 0; align-items: center; }
+.fip-label { font-size: 13px; font-weight: 500; }
+.fip-field--warn .fip-label::after { content: ' •'; color: var(--status-warn); }
+.fip-input { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fip-input input, .fip-input select, .fip-input textarea { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--color-bg); color: var(--color-fg); font: inherit; font-size: 13px; box-shadow: inset 0 0 0 1px var(--line); }
+.fip-input textarea { height: auto; padding: 8px 10px; resize: vertical; }
+.fip-input input[type='number'] { font-family: var(--font-mono, inherit); text-align: right; max-width: 140px; }
+.fip-input input:focus, .fip-input select:focus, .fip-input textarea:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--color-accent); }
+.fip-unit { font-size: 11.5px; color: var(--color-fg-subtle); white-space: nowrap; }
+.fip-hint { grid-column: 2; font-size: 12px; line-height: 1.45; color: var(--color-fg-subtle); }
+.fip-diagram { width: 100%; max-width: 520px; height: auto; margin: 0 0 12px; overflow: visible; }
+.fip-panose { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-width: 640px; }
+.fip-panose label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-fg-muted); }
+.fip-panose input, .fip-panose select { height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--color-bg); color: var(--color-fg); font: inherit; font-size: 13px; box-shadow: inset 0 0 0 1px var(--line); }
+.fip-side { position: sticky; top: 16px; }
+.fip-card { padding: 20px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 10px; }
+.fip-card h3 { margin: 0; font-size: 15px; }
+.fip-card hr { border: 0; height: 1px; background: var(--line); margin: 6px 0; width: 100%; }
+.fip-card .fip-hint { grid-column: auto; margin: 0; }
+.fip-format { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-fg-muted); }
+.fip-format select { height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--color-bg); color: var(--color-fg); font: inherit; font-size: 13px; box-shadow: inset 0 0 0 1px var(--line); }
+.fip-save { height: 38px; border-radius: var(--r-md); background: var(--color-accent); color: #000000; font-weight: 600; font-size: 13.5px; }
+.fip-save:hover:not(:disabled) { background: var(--color-accent-hover); }
+.fip-save:disabled { opacity: 0.4; cursor: default; }
+.fip-clean { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: var(--r-md); font-size: 13px; box-shadow: inset 0 0 0 1px var(--line); }
+.fip-clean:hover { background: var(--color-bg-hover); }
+.fip-ok { margin: 0; font-size: 13px; color: var(--color-fg); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fip-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 1000px) { .fip-cols { grid-template-columns: 1fr; } .fip-side { position: static; } .fip-field { grid-template-columns: 1fr; } .fip-hint { grid-column: 1; } }

@@ -18,6 +18,7 @@ import type { Folder } from '@lib/store'
 import { refreshHealthIssues } from '@lib/health'
 import { LIBRARY_CHANGED } from '@lib/trash'
 import { runFirstAutoCollections } from '@lib/autoCollections'
+import { FontInfoPage } from '@features/fontinfo/FontInfoPage'
 
 // Carregamentos podem se sobrepor (fim da indexação + ativação): só o mais recente vale.
 let loadSeq = 0
@@ -103,6 +104,7 @@ function AppRoutes() {
           <Route path="online" element={<Online />} />
           <Route path="converter" element={<Converter />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="font-info" element={<FontInfoPage />} />
         </Route>
         <Route path="/studio" element={<StudioView />} />
         <Route path="*" element={<Navigate to="/" replace />} />

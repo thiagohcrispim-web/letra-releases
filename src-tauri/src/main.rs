@@ -165,6 +165,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::add_face_to_collection,
             commands::add_faces_to_collection,
             commands::trash_faces,
+            commands::get_font_info,
+            commands::save_font_info_copy,
             commands::trash_duplicate_copies,
             commands::remove_face_from_collection,
             // Tags / Favorites

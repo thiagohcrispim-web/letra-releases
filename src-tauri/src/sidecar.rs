@@ -199,6 +199,22 @@ impl SidecarManager {
         Ok(PathBuf::from(output_path))
     }
 
+    /// Font Info (nomes, métricas, PANOSE, permissão de embutir) de uma face.
+    pub async fn font_info(&self, source_font: PathBuf, index: i64) -> Result<serde_json::Value> {
+        let output = self.execute("font-info", serde_json::json!({"source_font": source_font, "index": index}).to_string()).await?;
+        if !output.status.success() { anyhow::bail!("Leitura da Font Info falhou: {}", String::from_utf8_lossy(&output.stderr)); }
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    /// Salva uma CÓPIA nova com as mudanças; devolve o caminho. O original nunca é tocado.
+    pub async fn font_info_save(&self, source_font: PathBuf, index: i64, output_dir: PathBuf, format: String, changes: serde_json::Value) -> Result<PathBuf> {
+        let payload = serde_json::json!({"source_font": source_font, "index": index, "output_dir": output_dir, "format": format, "changes": changes});
+        let output = self.execute("font-info-save", payload.to_string()).await?;
+        if !output.status.success() { anyhow::bail!("Não deu para salvar a cópia: {}", String::from_utf8_lossy(&output.stderr)); }
+        let v: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        Ok(PathBuf::from(v["output"].as_str().context("Caminho da cópia não veio")?))
+    }
+
     /// Contornos e métricas de todos os glifos (Studio).
     pub async fn dump_glyphs(&self, source_font: PathBuf, index: i64) -> Result<serde_json::Value> {
         let output = self.execute("glyphs", serde_json::json!({"source_font": source_font, "index": index}).to_string()).await?;
