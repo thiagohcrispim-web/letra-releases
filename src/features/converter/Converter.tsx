@@ -192,7 +192,8 @@ export function Converter() {
               <button type="button" className="cv-link" onClick={async () => {
                 if (outDir) { setOutDir(null); return }
                 const d = await invokeSafe<string | null>(COMMANDS.open_folder_dialog)
-                if (d) setOutDir(d)
+                // Subpasta própria: não espalha arquivos (index.html, fonts.css…) na pasta escolhida.
+                if (d) setOutDir(`${d.replace(/[\\/]+$/, '')}\\Letra Convertidas`)
               }}>{outDir ? 'voltar ao padrão' : 'escolher pasta'}</button>
             </span>
           </>
@@ -209,7 +210,10 @@ function Done({ report, presetTitle, onAgain }: { report: Report; presetTitle: s
   const ok = report.results.filter((r) => r.success)
   const failed = report.results.filter((r) => !r.success)
   const before = [...new Map(ok.map((r) => [r.input, r.size_before])).values()].reduce((a, b) => a + b, 0)
-  const after = ok.reduce((a, r) => a + r.size_after, 0)
+  // Depois: o menor arquivo de cada fonte (o site carrega o WOFF2; não soma WOFF e WOFF2).
+  const smallest = new Map<string, number>()
+  for (const r of ok) smallest.set(r.input, Math.min(smallest.get(r.input) ?? Infinity, r.size_after))
+  const after = [...smallest.values()].reduce((a, b) => a + b, 0)
   const folder = ok[0] ? dir(ok[0].output) : null
   const kit = report.kits[0]
 

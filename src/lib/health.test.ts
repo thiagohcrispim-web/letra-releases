@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildQueue, issuesByPath, oldDuplicateCopies } from './health'
+import { buildQueue, day, issuesByPath, oldDuplicateCopies, shownPath } from './health'
 
 describe('issuesByPath', () => {
   it('marca cada caminho com o tipo de aviso', () => {
@@ -40,5 +40,20 @@ describe('cópias duplicadas para a Lixeira', () => {
     expect(issue.trashFileIds).toEqual([1])
     expect(issue.files[0].inUse).toBe(true)
     expect(issue.files[0].path).toBe("C:/F2")
+  })
+})
+
+describe('datas e caminhos da Saúde', () => {
+  it('data em nanossegundos, ms ou s dá o mesmo dia', () => {
+    const ms = Date.UTC(2021, 3, 30, 12)
+    expect(day(ms * 1e6)).toBe(day(ms))
+    expect(day(ms / 1000)).toBe(day(ms))
+    expect(day(ms)).not.toBe('Invalid Date')
+    expect(day(0)).toBe('')
+  })
+  it('esconde o prefixo do Windows nos caminhos', () => {
+    expect(shownPath(String.raw`\\?\G:\Fontes\a.ttf`)).toBe(String.raw`G:\Fontes\a.ttf`)
+    expect(shownPath(String.raw`\\?\UNC\srv\x\a.ttf`)).toBe(String.raw`\\srv\x\a.ttf`)
+    expect(shownPath(String.raw`C:\a.ttf`)).toBe(String.raw`C:\a.ttf`)
   })
 })

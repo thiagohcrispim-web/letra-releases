@@ -273,7 +273,7 @@ export function Library() {
                     <div className="lib-menu__sub" onMouseEnter={() => setSubOpen(true)} onMouseLeave={() => setSubOpen(false)}>
                       {item('Adicionar à coleção', () => setSubOpen((o) => !o), '›', { 'aria-haspopup': 'menu', 'aria-expanded': subOpen })}
                       {subOpen && (
-                        <div className="lib-menu lib-menu--sub" role="menu" aria-label="Coleções">
+                        <div className="lib-menu lib-menu--sub" role="menu" aria-label="Coleções" ref={fitSubmenu}>
                           {collections.map((c) => item(c.name, () => { addIdsToCollection(menu.ids, c.id).catch(console.error); setMenu(null) }))}
                         </div>
                       )}
@@ -540,4 +540,11 @@ function ViewTitle({ name, count, active, onClear }: { name: string; count: numb
       )}
     </div>
   )
+}
+
+/** Submenu perto da borda de baixo: sobe o quanto falta para caber na janela. */
+function fitSubmenu(el: HTMLDivElement | null) {
+  if (!el) return
+  const over = el.getBoundingClientRect().bottom - (window.innerHeight - 8)
+  if (over > 0) el.style.top = `${-6 - over}px`
 }

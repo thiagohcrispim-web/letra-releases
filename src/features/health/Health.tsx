@@ -79,7 +79,8 @@ export function Health() {
           {allOld.length > 0 && (
             <button type="button" className="hl-btn hl-btn--danger" onClick={() => trash(allOld).catch(console.error)}
               title="A cópia mais nova de cada fonte continua na biblioteca. Dá para restaurar pela Lixeira.">
-              <Trash2 size={15} aria-hidden="true" /> Mover todas as cópias duplicadas para a Lixeira (<span className="num">{allOld.length.toLocaleString('pt-BR')}</span> {allOld.length === 1 ? 'arquivo' : 'arquivos'})
+              <Trash2 size={15} aria-hidden="true" />
+              <span>Mover {allOld.length === 1 ? 'a cópia duplicada' : <>as <span className="num">{allOld.length.toLocaleString('pt-BR')}</span> cópias duplicadas</>} para a Lixeira</span>
             </button>
           )}
           <MoreMenu open={more} onToggle={() => setMore(!more)} onExport={() => exportReport().catch(console.error)} />
@@ -115,7 +116,7 @@ export function Health() {
             <div className="hl-actions">
               {!!current.trashFileIds?.length && (
                 <button type="button" className="hl-btn hl-btn--primary" onClick={() => trash(current.trashFileIds!).catch(console.error)}>
-                  <Trash2 size={15} aria-hidden="true" /> {current.trashFileIds.length === 1 ? 'Mover a cópia antiga para a Lixeira' : `Mover as ${current.trashFileIds.length} cópias antigas para a Lixeira`}
+                  <Trash2 size={15} aria-hidden="true" /> <span>{current.trashFileIds.length === 1 ? 'Mover a cópia antiga para a Lixeira' : `Mover as ${current.trashFileIds.length} cópias antigas para a Lixeira`}</span>
                 </button>
               )}
               {current.action && <button type="button" className={`hl-btn${current.trashFileIds?.length ? '' : ' hl-btn--primary'}`} onClick={() => act(current).catch(console.error)}>{current.trashFileIds?.length ? 'Esconder' : current.action.label}</button>}

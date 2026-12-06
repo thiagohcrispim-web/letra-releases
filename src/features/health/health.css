@@ -26,10 +26,10 @@
 .hl-files__check { width: 15px; display: flex; color: #1f9d3a; }
 .hl-files__path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.hl-actions { display: flex; align-items: center; gap: 8px; }
+.hl-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hl-spacer { flex: 1; }
 .hl-btn {
-  height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border: 0; border-radius: var(--r-md);
+  height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; white-space: nowrap; flex-shrink: 0; border: 0; border-radius: var(--r-md);
   background: transparent; box-shadow: 0 0 0 1px var(--line); font: inherit; font-size: 13.5px; color: var(--color-fg); cursor: pointer;
 }
 .hl-btn:hover { background: var(--color-bg-hover); }

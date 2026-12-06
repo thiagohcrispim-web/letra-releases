@@ -65,8 +65,15 @@ export function oldDuplicateCopies(data: Pick<HealthLists, 'duplicates'>): numbe
 }
 
 const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, '')
-const day = (mtime: number) => (mtime > 0 ? new Date(mtime * 1000).toLocaleDateString('pt-BR') : '')
-const folderOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '')
+/** O núcleo guarda a data em nanossegundos (aceita também ms e s, de bancos antigos). */
+export const day = (mtime: number) => {
+  if (!(mtime > 0)) return ''
+  const ms = mtime > 1e15 ? mtime / 1e6 : mtime > 1e12 ? mtime : mtime * 1000
+  return new Date(ms).toLocaleDateString('pt-BR')
+}
+/** Caminho para mostrar: sem o prefixo interno \\?\ do Windows (\\?\UNC\ vira \\). */
+export const shownPath = (p: string) => p.replace(/^\\\\\?\\(UNC\\)?/, (_m, unc?: string) => (unc ? '\\\\' : ''))
+const folderOf = (p: string) => shownPath(p).replace(/[\\/][^\\/]*$/, '')
 
 /** A fila da aba Saúde: um aviso por vez, na ordem duplicadas → conflitos → erros → sumidos. */
 export function buildQueue(data: Lists): Issue[] {
@@ -87,7 +94,7 @@ export function buildQueue(data: Lists): Issue[] {
     out.push({
       id: `conf:${g.key}`, kind: 'conflict', title: g.key,
       desc: 'Dois arquivos diferentes com o mesmo nome interno. Ativar os dois faz o InDesign trocar um pelo outro sem avisar.',
-      files: g.items.map((f) => ({ path: f.path, meta: [f.version && `versão ${f.version}`, day(f.mtime)].filter(Boolean).join(' · ') })),
+      files: g.items.map((f) => ({ path: shownPath(f.path), meta: [f.version && `versão ${f.version}`, day(f.mtime)].filter(Boolean).join(' · ') })),
     })
   }
   for (const f of data.corrupt) {
