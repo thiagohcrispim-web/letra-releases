@@ -31,12 +31,15 @@ function licenseWarnings(f: FontMetrics): string[] {
 
 export function Studio() {
   const [project, setProject] = useState<Project | null>(null)
-  return project ? <Editor project={project} onClose={() => setProject(null)} /> : <Projects onOpen={setProject} />
+  const [startTemplate, setStartTemplate] = useState(false)
+  return project
+    ? <Editor project={project} startWithTemplate={startTemplate} onClose={() => { setProject(null); setStartTemplate(false) }} />
+    : <Projects onOpen={(p, template) => { setStartTemplate(!!template); setProject(p) }} />
 }
 
 // ---------------------------------------------------------------- Projetos
 
-function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
+function Projects({ onOpen }: { onOpen: (p: Project, template?: boolean) => void }) {
   const families = useStore((s) => s.families)
   const panelFamily = useStore((s) => s.panelFamily)
   const [projects, setProjects] = useState<Project[]>([])
@@ -54,7 +57,7 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
     if (family) { setFaceId(representativeFace(family).id); setNewName(`${family.family} Letra`) }
   }, [family])
 
-  const create = async () => {
+  const create = async (template = false) => {
     if (!faceId || !newName.trim()) return
     setBusy(true); setError(null)
     try {
@@ -63,7 +66,7 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
       if (warn.length && !(await ask(`Atenção à licença:\n\n• ${warn.join('\n• ')}\n\nContinuar mesmo assim?`, 'Continuar'))) return
       const id = await invokeSafe<number>(COMMANDS.create_glyph_project, { sourceFaceId: faceId, newFamilyName: newName.trim() })
       await refresh()
-      onOpen({ id, sourceFaceId: faceId, newFamilyName: newName.trim(), updatedAt: '', sourceName: family?.family ?? '', edits: 0 })
+      onOpen({ id, sourceFaceId: faceId, newFamilyName: newName.trim(), updatedAt: '', sourceName: family?.family ?? '', edits: 0 }, template)
     } catch (e) { setError(String(e)) } finally { setBusy(false) }
   }
 
@@ -90,6 +93,10 @@ function Projects({ onOpen }: { onOpen: (p: Project) => void }) {
                 placeholder="Nome da fonte nova" aria-label="Nome da fonte nova" onChange={(e) => setNewName(e.target.value)} />
               <Button variant="primary" size="sm" disabled={!faceId || !newName.trim() || busy} onClick={() => create()}>
                 {busy ? 'Lendo a fonte…' : 'Criar e abrir'}
+              </Button>
+              <Button variant="outline" size="sm" disabled={!faceId || !newName.trim() || busy} onClick={() => create(true)}
+                title="Cria o projeto e já abre o template de desenho (SVG ou PNG com os 148 caracteres)">
+                <LayoutGrid size={14} /> Criar a partir de template
               </Button>
             </div>
           </section>
@@ -127,7 +134,7 @@ interface Step { name: string; before: Edit | null; after: Edit | null }
 interface PastePreview { glyph: Glyph; path: string; advance: number; warnings: string[] }
 interface ImportRow { glyph: Glyph; path: string; advance: number; file: string; warnings: string[] }
 
-function Editor({ project, onClose }: { project: Project; onClose: () => void }) {
+function Editor({ project, startWithTemplate = false, onClose }: { project: Project; startWithTemplate?: boolean; onClose: () => void }) {
   const [font, setFont] = useState<StudioFont | null>(null)
   const [edits, setEdits] = useState<Edits>(new Map())
   const [current, setCurrent] = useState<string | null>(null)
@@ -143,7 +150,7 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
   const [, bump] = useState(0)
   const [mode, setMode] = useState<'glyphs' | 'kerning'>('glyphs')
   const [kernCount, setKernCount] = useState(0)
-  const [template, setTemplate] = useState(false)
+  const [template, setTemplate] = useState(startWithTemplate)
   useEffect(() => {
     invokeSafe<unknown[]>(COMMANDS.get_kern_edits, { projectId: project.id }).then((r) => setKernCount(r.length)).catch(() => {})
   }, [project.id])

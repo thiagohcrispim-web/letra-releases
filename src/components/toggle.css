@@ -1,0 +1,15 @@
+/* Interruptor: trilho cinza; ligado fica no mesmo verde do interruptor da lista, com a bolinha à direita */
+.tgl { display: inline-flex; align-items: flex-start; gap: 12px; cursor: pointer; position: relative; }
+.tgl.is-disabled { cursor: default; opacity: 0.5; }
+.tgl__input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+.tgl__track { position: relative; flex-shrink: 0; width: 40px; height: 24px; border-radius: 999px; background: var(--color-border-strong); transition: background 160ms var(--ease-out, ease); }
+.tgl__thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 200ms var(--ease-spring, ease); }
+.tgl__input:checked + .tgl__track { background: var(--status-on); }
+.tgl__input:checked + .tgl__track .tgl__thumb { transform: translateX(16px); }
+.tgl__input:focus-visible + .tgl__track { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.tgl--sm .tgl__track { width: 32px; height: 20px; }
+.tgl--sm .tgl__thumb { width: 14px; height: 14px; }
+.tgl--sm .tgl__input:checked + .tgl__track .tgl__thumb { transform: translateX(12px); }
+.tgl__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 2px; }
+.tgl__label { font-size: var(--text-sm); font-weight: 500; color: var(--color-fg); }
+.tgl__desc { font-size: 12px; line-height: 1.45; color: var(--color-fg-subtle); }

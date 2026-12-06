@@ -1,5 +1,6 @@
 import { clsx } from 'clsx'
 import { forwardRef, useId } from 'react'
+import './toggle.css'
 
 export interface ToggleProps {
   label?: string
@@ -29,77 +30,32 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
     const labelId = `${toggleId}-label`
     const descId = `${toggleId}-desc`
 
-    const sizes = {
-      sm: 'w-8 h-5',
-      md: 'w-11 h-6',
-      lg: 'w-14 h-7',
-    }
-
-    const thumbSizes = {
-      sm: 'w-4 h-4',
-      md: 'w-5 h-5',
-      lg: 'w-6 h-6',
-    }
-
-    const thumbTranslate = {
-      sm: 'translate-x-4',
-      md: 'translate-x-5',
-      lg: 'translate-x-7',
-    }
-
     const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
       onChange?.(event.target.checked)
     }
 
+    // CSS próprio em toggle.css (o projeto não usa Tailwind).
     return (
-      <label className={clsx('inline-flex items-start gap-3 cursor-pointer', className)}>
-        <div className="relative flex-shrink-0">
-          <input
-            ref={ref}
-            type="checkbox"
-            id={toggleId}
-            className="sr-only"
-            role="switch"
-            aria-checked={props.checked}
-            aria-labelledby={label ? labelId : undefined}
-            aria-describedby={description ? descId : undefined}
-            onChange={handleChange}
-            {...props}
-          />
-          <span
-            className={clsx(
-              'block rounded-full bg-border transition-fast',
-              'checked:bg-accent checked:border-accent',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2',
-              sizes[size]
-            )}
-            aria-hidden="true"
-          >
-            <span
-              className={clsx(
-                'block rounded-full bg-white shadow-sm transition-transform',
-                'checked:translate-x-full',
-                thumbSizes[size],
-                props.checked ? thumbTranslate[size] : 'translate-x-0.5'
-              )}
-              aria-hidden="true"
-            />
-          </span>
-        </div>
+      <label className={clsx('tgl', `tgl--${size}`, props.disabled && 'is-disabled', className)}>
+        <input
+          ref={ref}
+          type="checkbox"
+          id={toggleId}
+          className="tgl__input"
+          role="switch"
+          aria-checked={props.checked}
+          aria-labelledby={label ? labelId : undefined}
+          aria-describedby={description ? descId : undefined}
+          onChange={handleChange}
+          {...props}
+        />
+        <span className="tgl__track" aria-hidden="true"><span className="tgl__thumb" /></span>
         {children && <span aria-hidden="true">{children}</span>}
         {(label || description) && (
-          <div className="pt-1 min-w-0">
-            {label && (
-              <span id={labelId} className="block text-sm font-medium text-fg">
-                {label}
-              </span>
-            )}
-            {description && (
-              <span id={descId} className="block text-xs text-muted mt-0.5">
-                {description}
-              </span>
-            )}
-          </div>
+          <span className="tgl__text">
+            {label && <span id={labelId} className="tgl__label">{label}</span>}
+            {description && <span id={descId} className="tgl__desc">{description}</span>}
+          </span>
         )}
       </label>
     )

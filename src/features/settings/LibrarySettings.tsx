@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUp, FolderPlus, RefreshCw, Trash2, X } from 'lucide-react'
-import { Button, Slider } from '@components'
+import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { ask } from '@lib/confirm'
@@ -24,9 +24,12 @@ export function DisplaySettings() {
           <strong>Tamanho padrão da prévia</strong>
           <span className="muted">Também muda pelo controle acima da lista.</span>
         </div>
-        <Slider aria-label="Tamanho padrão da prévia" min={12} max={160} step={2} value={size}
-          valueLabel={(v) => `${v} px`} showValue className="set-line__control"
-          onChange={(e) => useStore.getState().setPreviewSize(Number(e.target.value))} />
+        <div className="set-range">
+          <input type="range" aria-label="Tamanho padrão da prévia" min={12} max={160} step={2} value={size}
+            style={{ ['--fill' as string]: `${((size - 12) / (160 - 12)) * 100}%` }}
+            onChange={(e) => useStore.getState().setPreviewSize(Number(e.target.value))} />
+          <span className="num">{size} px</span>
+        </div>
       </div>
       <div className="set-line">
         <div className="set-line__text">
