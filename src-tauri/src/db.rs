@@ -511,6 +511,29 @@ impl Database {
     pub async fn upsert_glyph_edit(&self, edit: GlyphEdit) -> Result<()> {
         self.with_connection(move |conn| { conn.execute("INSERT INTO glyph_edits (project_id,glyph_id,unicode,path_data,advance_width,lsb,edited_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(project_id,glyph_id) DO UPDATE SET unicode=excluded.unicode,path_data=excluded.path_data,advance_width=excluded.advance_width,lsb=excluded.lsb,edited_at=datetime('now')", params![edit.project_id,edit.glyph_id,edit.unicode,edit.path_data,edit.advance_width,edit.lsb])?; conn.execute("UPDATE glyph_projects SET updated_at = datetime('now') WHERE id = ?", params![edit.project_id])?; Ok(()) }).await
     }
+    /// Pares de kerning ajustados num projeto do Studio: (esquerda, direita, valor final).
+    pub async fn kern_edits(&self, project_id: i64) -> Result<Vec<(String, String, i32)>> {
+        self.with_connection(move |conn| {
+            let mut stmt = conn.prepare("SELECT left_glyph, right_glyph, value FROM kern_edits WHERE project_id = ? ORDER BY left_glyph, right_glyph")?;
+            let rows = stmt.query_map(params![project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        }).await
+    }
+
+    /// Grava (ou apaga, com None) o valor de um par no projeto.
+    pub async fn set_kern_edit(&self, project_id: i64, left: String, right: String, value: Option<i32>) -> Result<()> {
+        self.with_connection(move |conn| {
+            match value {
+                Some(v) => conn.execute("INSERT INTO kern_edits (project_id, left_glyph, right_glyph, value) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(project_id, left_glyph, right_glyph) DO UPDATE SET value = excluded.value, edited_at = datetime('now')",
+                    params![project_id, left, right, v])?,
+                None => conn.execute("DELETE FROM kern_edits WHERE project_id = ? AND left_glyph = ? AND right_glyph = ?", params![project_id, left, right])?,
+            };
+            conn.execute("UPDATE glyph_projects SET updated_at = datetime('now') WHERE id = ?", params![project_id])?;
+            Ok(())
+        }).await
+    }
+
     pub async fn glyph_edits(&self, project_id: i64) -> Result<Vec<GlyphEdit>> {
         self.with_connection(move |conn| { let mut stmt=conn.prepare("SELECT project_id,glyph_id,unicode,path_data,advance_width,lsb,edited_at FROM glyph_edits WHERE project_id=?")?; let edits = stmt.query_map(params![project_id], |r| Ok(GlyphEdit { project_id:r.get(0)?,glyph_id:r.get(1)?,unicode:r.get(2)?,path_data:r.get(3)?,advance_width:r.get(4)?,lsb:r.get(5)?,edited_at:r.get(6)? }))?.collect::<Result<Vec<_>,_>>()?; Ok(edits) }).await
     }

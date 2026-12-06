@@ -507,6 +507,29 @@ pub async fn studio_glyphs(state: State<'_, AppState>, face_id: i64) -> Result<s
     crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?.dump_glyphs(PathBuf::from(path), face.face_index as i64).await.map_err(|e| format!("{e:#}"))
 }
 
+/// Kerning da fonte base (pares com estes caracteres; vazio = letras básicas). Leitura pelo fontTools.
+#[command]
+pub async fn studio_kerning(state: State<'_, AppState>, face_id: i64, characters: String) -> Result<serde_json::Value, String> {
+    let face = state.db.get_face(face_id).await.map_err(|e| e.to_string())?.ok_or("Fonte não encontrada")?;
+    let path = state.db.face_path(face_id).await.map_err(|e| e.to_string())?.ok_or("Arquivo não encontrado")?;
+    let chars: String = characters.chars().take(400).collect();
+    crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
+        .font_spacing(PathBuf::from(path), face.face_index as i64, chars, 3000).await.map_err(|e| format!("{e:#}"))
+}
+
+#[command]
+pub async fn get_kern_edits(state: State<'_, AppState>, project_id: i64) -> Result<Vec<(String, String, i32)>, String> {
+    state.db.kern_edits(project_id).await.map_err(|e| e.to_string())
+}
+
+/// Grava o valor final de um par; `value` vazio volta ao kerning original da fonte.
+#[command]
+pub async fn set_kern_edit(state: State<'_, AppState>, project_id: i64, left: String, right: String, value: Option<i32>) -> Result<(), String> {
+    if left.is_empty() || right.is_empty() || left.chars().count() > 64 || right.chars().count() > 64 { return Err("Par inválido".into()); }
+    if value.is_some_and(|v| v.abs() > 2000) { return Err("Valor fora do razoável (máx. ±2000)".into()); }
+    state.db.set_kern_edit(project_id, left, right, value).await.map_err(|e| e.to_string())
+}
+
 /// Gera a fonte nova na pasta do Letra. O arquivo original nunca é tocado.
 #[command]
 pub async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
@@ -516,8 +539,10 @@ pub async fn generate_edited_font(state: State<'_, AppState>, project_id: i64) -
     let output = crate::online::data_dir().map_err(|e| e.to_string())?.join("Studio").join(crate::online::safe_name(&project.new_family_name));
     let edits = state.db.glyph_edits(project_id).await.map_err(|e| e.to_string())?.into_iter()
         .map(|e| crate::sidecar::GlyphEdit { glyph_id: e.glyph_id, unicode: e.unicode.max(0) as u32, path_data: e.path_data, advance_width: e.advance_width, lsb: e.lsb }).collect();
+    let kerning = state.db.kern_edits(project_id).await.map_err(|e| e.to_string())?.into_iter()
+        .map(|(left, right, value)| serde_json::json!({"left": left, "right": right, "value": value})).collect();
     let path = crate::sidecar::SidecarManager::new().map_err(|e| e.to_string())?
-        .build_edited_font(crate::sidecar::GlyphProjectBuild { project_id, source_font_path: PathBuf::from(source), glyph_edits: edits, new_family_name: project.new_family_name, output_path: output, index: face.face_index as i64 })
+        .build_edited_font(crate::sidecar::GlyphProjectBuild { project_id, source_font_path: PathBuf::from(source), glyph_edits: edits, new_family_name: project.new_family_name, output_path: output, index: face.face_index as i64, kerning })
         .await.map_err(|e| format!("{e:#}"))?;
     Ok(path.to_string_lossy().into_owned())
 }

@@ -65,6 +65,9 @@ pub struct GlyphProjectBuild {
     pub output_path: PathBuf,
     /// Índice da face dentro de .ttc/.otc.
     pub index: i64,
+    /// Kerning ajustado no Studio: [{left, right, value}] com o valor final do par.
+    #[serde(default)]
+    pub kerning: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,6 +220,14 @@ impl SidecarManager {
         if !output.status.success() { anyhow::bail!("Não deu para salvar a cópia: {}", String::from_utf8_lossy(&output.stderr)); }
         let v: serde_json::Value = serde_json::from_slice(&output.stdout)?;
         Ok(PathBuf::from(v["output"].as_str().context("Caminho da cópia não veio")?))
+    }
+
+    /// Kerning e espaçamento lateral de uma fonte (leitura).
+    pub async fn font_spacing(&self, source_font: PathBuf, index: i64, characters: String, limit: i64) -> Result<serde_json::Value> {
+        let payload = serde_json::json!({"source_font": source_font, "index": index, "characters": characters, "limit": limit});
+        let output = self.execute("font-spacing", payload.to_string()).await?;
+        if !output.status.success() { anyhow::bail!("Leitura do kerning falhou: {}", String::from_utf8_lossy(&output.stderr)); }
+        Ok(serde_json::from_slice(&output.stdout)?)
     }
 
     /// Contornos e métricas de todos os glifos (Studio).

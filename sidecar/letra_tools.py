@@ -460,6 +460,8 @@ def build_font(args):
         raise ValueError("Fontes variáveis ficam somente leitura no Studio nesta versão")
     is_cff = "CFF " in font
     apply_glyph_edits(font, data["glyph_edits"])
+    # Kerning do Studio: valor final do par; o kerning existente continua.
+    apply_kerning(font, data.get("kerning") or [])
 
     update_font_names(font, data["new_family_name"])
     if "hhea" in font:

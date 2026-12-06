@@ -4,6 +4,7 @@ import { ArrowLeft, Clipboard, Copy, Download, Upload, Undo2, Redo2, RotateCcw, 
 import { Button } from '@components'
 import { useStore } from '@lib/store'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
+import { KerningPanel } from './KerningPanel'
 import { representativeFace } from '../library/filtering'
 import { GlyphCanvas } from './GlyphCanvas'
 import { glyphToSvg, svgToGlyph, glyphLabel, glyphFileName, hex, type Glyph, type StudioFont, type FontMetrics } from './svgGlyph'
@@ -138,6 +139,11 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
   const undo = useRef<Step[]>([])
   const redo = useRef<Step[]>([])
   const [, bump] = useState(0)
+  const [mode, setMode] = useState<'glyphs' | 'kerning'>('glyphs')
+  const [kernCount, setKernCount] = useState(0)
+  useEffect(() => {
+    invokeSafe<unknown[]>(COMMANDS.get_kern_edits, { projectId: project.id }).then((r) => setKernCount(r.length)).catch(() => {})
+  }, [project.id])
 
   useEffect(() => {
     let alive = true
@@ -213,7 +219,8 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (!(e.ctrlKey || e.metaKey)) return
+      // Na aba Kerning os atalhos de glifo ficam desligados (mexeriam num glifo que não está na tela).
+      if (mode !== 'glyphs' || !(e.ctrlKey || e.metaKey)) return
       const k = e.key.toLowerCase()
       if (k === 'c') { e.preventDefault(); copyGlyph().catch(console.error) }
       else if (k === 'v') { e.preventDefault(); pasteGlyph() }
@@ -222,7 +229,7 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [copyGlyph, pasteGlyph, travel])
+  }, [copyGlyph, pasteGlyph, travel, mode])
 
   // --- Exportar / importar SVG
   const exportSvg = async () => {
@@ -288,13 +295,20 @@ function Editor({ project, onClose }: { project: Project; onClose: () => void })
       <div className="page__head">
         <Button variant="ghost" size="sm" aria-label="Voltar aos projetos" onClick={onClose}><ArrowLeft size={14} /></Button>
         <h1>{project.newFamilyName}</h1>
-        <span className="muted">de {project.sourceName} · {edits.size} {edits.size === 1 ? 'glifo editado' : 'glifos editados'}</span>
+        <span className="muted">de {project.sourceName} · {edits.size} {edits.size === 1 ? 'glifo editado' : 'glifos editados'}{kernCount > 0 ? ` · ${kernCount} ${kernCount === 1 ? 'par de kerning' : 'pares de kerning'}` : ''}</span>
+        <div className="st-modes" role="tablist" aria-label="Modo do Studio">
+          <button type="button" role="tab" aria-selected={mode === 'glyphs'} onClick={() => setMode('glyphs')}>Glifos</button>
+          <button type="button" role="tab" aria-selected={mode === 'kerning'} onClick={() => setMode('kerning')}>Kerning</button>
+        </div>
         <span style={{ marginLeft: 'auto' }} />
         <Button variant="primary" size="sm" disabled={!!busy || readOnly} onClick={generate}><Hammer size={14} /> Gerar fonte</Button>
         {generated && <Button variant="outline" size="sm" disabled={!!busy} onClick={activate}><Zap size={14} /> Ativar para testar</Button>}
       </div>
       {readOnly && <p className="st-warn" style={{ margin: 0 }}>Fonte variável: somente leitura no Studio nesta versão.</p>}
-      <div className="st-layout">
+      {mode === 'kerning' && (
+        <KerningPanel font={font} faceId={project.sourceFaceId} projectId={project.id} effective={effective} readOnly={readOnly} onCount={setKernCount} />
+      )}
+      <div className="st-layout" hidden={mode !== 'glyphs'}>
         <GlyphList font={font} edits={edits} current={glyph.name} onPick={setCurrent} />
         <div className="st-main">
           <div className="st-toolbar">

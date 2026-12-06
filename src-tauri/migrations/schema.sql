@@ -163,6 +163,16 @@ CREATE TABLE IF NOT EXISTS glyph_edits (
     PRIMARY KEY (project_id, glyph_id)
 );
 
+-- Kerning ajustado no Studio (valor final do par; vai para a fonte gerada).
+CREATE TABLE IF NOT EXISTS kern_edits (
+    project_id INTEGER NOT NULL REFERENCES glyph_projects(id) ON DELETE CASCADE,
+    left_glyph TEXT NOT NULL,
+    right_glyph TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    edited_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (project_id, left_glyph, right_glyph)
+);
+
 -- Views úteis
 CREATE VIEW IF NOT EXISTS v_family_summary AS
 SELECT

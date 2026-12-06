@@ -153,8 +153,13 @@ npm run lint                                      # 0 erros esperados
   IDML (Resources/Fonts.xml) e INDD (nome PostScript só conta se o nome completo também está no arquivo);
   comando document_fonts; folha src/features/activation/DocumentFonts.tsx (soltar o arquivo na janela ou
   Ctrl+K "Abrir documento…"), com Ativar todas e "Baixar do Google Fonts" para as que faltam.
-  Falta: testar soltar o arquivo arrastando do Explorer. Próximas: 11 Kerning no Studio, 12 Sync pelo
-  Google Drive, 13 Fonte por imagem.
+  Falta: testar soltar o arquivo arrastando do Explorer.
+- Fase 11 — Kerning no Studio (feita; testada no app em 06/12/2026: Roboto Black, AV −77 → −150 arrastando e
+  digitando, fonte gerada lida com AV −150, original intacto): aba Kerning no editor do projeto
+  (src/features/studio/KerningPanel.tsx + kerning.ts), tabela kern_edits, comandos studio_kerning /
+  get_kern_edits / set_kern_edit; "Gerar fonte" manda o kerning ao sidecar (apply_kerning).
+  Atenção: o dev usa src-tauri/target/debug/letra-tools.exe; depois de sidecar/build.ps1 copie o exe novo para lá.
+  Próximas: 12 Sync pelo Google Drive, 13 Fonte por imagem.
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

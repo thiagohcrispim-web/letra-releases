@@ -154,6 +154,24 @@ class SidecarTests(unittest.TestCase):
                 again = json.loads(self.run_command('font-spacing', {'source_font': json.loads(r.stdout)['output'], 'characters': 'AV'}).stdout)['kerning']
                 self.assertIn({'left': 'A', 'right': 'V', 'value': -80}, again)
 
+    def test_studio_gera_com_kerning(self):
+        """Studio: build-font com glifo editado e kerning; o original não muda."""
+        for cff in (False, True):
+            with self.subTest(cff=cff):
+                src = self.root/('studio.otf' if cff else 'studio.ttf')
+                make_font(src, cff)
+                before = hashlib.sha256(src.read_bytes()).hexdigest()
+                payload = {'project_id': 1, 'source_font_path': str(src), 'index': 0, 'new_family_name': 'Probe Kern',
+                           'output_path': str(self.root/'Studio'/('k-cff' if cff else 'k-ttf')),
+                           'glyph_edits': [], 'kerning': [{'left': 'A', 'right': 'V', 'value': -120}, {'left': 'V', 'right': 'a', 'value': -40}]}
+                r = self.run_command('build-font', payload)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                out = json.loads(r.stdout)['output_path']
+                kern = json.loads(self.run_command('font-spacing', {'source_font': out, 'characters': 'AVa'}).stdout)['kerning']
+                self.assertIn({'left': 'A', 'right': 'V', 'value': -120}, kern)
+                self.assertIn({'left': 'V', 'right': 'a', 'value': -40}, kern)
+                self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(), before)
+
     def test_never_overwrites(self):
         # Saída ao lado do original: vai para "Letra Convertidas", o original fica intacto.
         beside = self.convert(output_dir=None, formats=['ttf'])
