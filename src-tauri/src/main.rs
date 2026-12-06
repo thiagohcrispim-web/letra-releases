@@ -13,6 +13,8 @@ mod system;
 mod online;
 mod autotag;
 mod trash;
+mod mcp_core;
+mod mcp_setup;
 #[cfg(test)]
 mod perf_bench;
 
@@ -166,6 +168,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             commands::add_faces_to_collection,
             commands::trash_faces,
             commands::get_font_info,
+            commands::mcp_state,
+            commands::mcp_connect,
+            commands::mcp_log,
+            commands::mcp_open_claude_config,
+            commands::mcp_test,
             commands::save_font_info_copy,
             commands::trash_duplicate_copies,
             commands::remove_face_from_collection,

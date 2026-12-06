@@ -9,6 +9,7 @@ O plano completo está em Letra.md. Leia antes de qualquer fase.
 - windows crate para AddFontResourceExW / RemoveFontResourceExW / WM_FONTCHANGE
 - Zustand, TanStack Virtual, paper.js (só no Studio)
 - Sidecar Python + fontTools empacotado com PyInstaller (só conversão/geração)
+- MCP: crate rmcp, binário src-tauri/src/bin/letra-mcp.rs (stdio) + src/mcp_core.rs e src/mcp_setup.rs (aprovado em 06/12/2026)
 
 ## Regras invioláveis
 1. Nunca alterar, mover ou apagar arquivos de fonte originais do usuário.
@@ -131,6 +132,13 @@ npm run lint                                      # 0 erros esperados
 - Pós-v2 (feito, falta testar no app real): tags e coleções automáticas na 1ª leitura (uma vez só, chave
   auto_collections_done; só pastas numeradas viram coleção), "Mover para a Lixeira" no menu da fonte, na Saúde
   (por aviso e "todas as cópias duplicadas") e filtro "Com acentos e ç" com botão Ç ao lado da busca.
+
+- Font Info (feito): "+ Info" no menu da fonte (I), tela Font Info editável que salva cópia em
+  Documentos\Letra – Editadas (sidecar font-info / font-info-save), Remover metadados (créditos ficam).
+- Aba MCP, fase M1 (feito, falta testar com Claude/Codex/Gemini de verdade): letra-mcp.exe só lê (busca, Font Info,
+  caracteres, contornos, suporte a texto, saúde), interruptor desligado por padrão (setting mcp_enabled), botões
+  que conectam Claude Desktop/Claude Code/Codex/Gemini CLI e registro (tabela mcp_log). Pendente: empacotar
+  letra-mcp.exe no instalador. Próximas: M2 (criar/editar em cópia com aprovação) e M3 (kerning, glifos compostos).
 
 Relatórios atuais: docs/validacao/. Relatos antigos: docs/historico/.
 

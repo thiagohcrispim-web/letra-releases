@@ -9,5 +9,6 @@ describe('tabOf', () => {
     expect(tabOf('/converter')).toBe('/converter')
     expect(tabOf('/health')).toBe('/health')
     expect(tabOf('/studio')).toBe('/studio')
+    expect(tabOf('/mcp')).toBe('/mcp')
   })
 })

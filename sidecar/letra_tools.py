@@ -400,7 +400,14 @@ def dump_glyphs(args):
             reverse.setdefault(name, code)
         hmtx = font["hmtx"].metrics
         glyphs = []
+        # Filtro opcional (MCP): só os glifos pedidos por caractere ou por nome.
+        wanted = None
+        if data.get("unicodes") or data.get("names"):
+            cmap = font.getBestCmap()
+            wanted = {cmap[c] for c in data.get("unicodes") or [] if c in cmap} | set(data.get("names") or [])
         for name in font.getGlyphOrder():
+            if wanted is not None and name not in wanted:
+                continue
             pen = SVGPathPen(glyph_set)
             try:
                 glyph_set[name].draw(pen)

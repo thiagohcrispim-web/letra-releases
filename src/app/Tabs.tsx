@@ -3,12 +3,13 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { invokeSafe, COMMANDS } from '@lib/tauri'
 import { useStore } from '@lib/store'
 
-/** As quatro áreas do Letra. Ctrl+1 a Ctrl+4 trocam de aba. */
+/** As áreas do Letra. Ctrl+1 a Ctrl+5 trocam de aba. */
 export const TABS = [
   { path: '/', label: 'Gerenciador' },
   { path: '/converter', label: 'Conversor' },
   { path: '/health', label: 'Saúde' },
   { path: '/studio', label: 'Studio' },
+  { path: '/mcp', label: 'MCP' },
 ] as const
 
 /** Qual aba está ativa para um caminho (Prévia, Coleções, Online e Ajustes contam como Gerenciador). */

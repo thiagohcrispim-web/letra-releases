@@ -877,3 +877,52 @@ pub async fn save_font_info_copy(state: State<'_, AppState>, face_id: i64, forma
     refresh_watchers(&state).await?;
     Ok(out.to_string_lossy().into_owned())
 }
+
+/// Aba MCP: onde está o servidor, quais clientes já têm o Letra e o trecho de configuração de cada um.
+#[command]
+pub async fn mcp_state() -> Result<serde_json::Value, String> {
+    use crate::mcp_setup::{is_connected, mcp_exe, snippet, Client};
+    let exe = mcp_exe().map_err(|e| e.to_string())?;
+    let exe_s = exe.to_string_lossy().into_owned();
+    let clients: Vec<serde_json::Value> = [Client::ClaudeDesktop, Client::ClaudeCode, Client::Codex, Client::Gemini].into_iter().map(|c| serde_json::json!({
+        "id": c, "connected": is_connected(c), "snippet": snippet(c, &exe_s),
+        "configPath": c.config_path().ok().flatten().map(|p| p.to_string_lossy().into_owned()),
+    })).collect();
+    Ok(serde_json::json!({ "exe": exe_s, "exeFound": exe.is_file(), "clients": clients }))
+}
+
+/// Grava a configuração do Letra no cliente escolhido (só quando a pessoa clica em Conectar).
+#[command]
+pub async fn mcp_connect(client: String) -> Result<String, String> {
+    let c = crate::mcp_setup::Client::parse(&client).ok_or("Cliente desconhecido")?;
+    tokio::task::spawn_blocking(move || crate::mcp_setup::connect(c)).await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))
+}
+
+/// Últimas ações das IAs.
+#[command]
+pub async fn mcp_log(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<serde_json::Value>, String> {
+    let limit = limit.unwrap_or(100).clamp(1, 500);
+    state.db.with_connection(move |c| {
+        c.execute_batch(crate::mcp_core::LOG_SCHEMA)?;
+        let mut s = c.prepare("SELECT id, at, client, tool, args, ok, summary FROM mcp_log ORDER BY id DESC LIMIT ?")?;
+        let rows = s.query_map([limit], |r| Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?, "at": r.get::<_, String>(1)?, "client": r.get::<_, String>(2)?, "tool": r.get::<_, String>(3)?,
+            "args": r.get::<_, String>(4)?, "ok": r.get::<_, i64>(5)? != 0, "summary": r.get::<_, String>(6)?,
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }).await.map_err(|e| e.to_string())
+}
+
+/// Abre o claude_desktop_config.json no Bloco de Notas.
+#[command]
+pub async fn mcp_open_claude_config() -> Result<String, String> {
+    crate::mcp_setup::open_claude_config().map_err(|e| format!("{e:#}"))
+}
+
+/// Testa a conexão com o Claude Desktop, passo a passo.
+#[command]
+pub async fn mcp_test(state: State<'_, AppState>) -> Result<Vec<crate::mcp_setup::Check>, String> {
+    let enabled = state.db.with_connection(|c| Ok(c.query_row("SELECT value FROM settings WHERE key = 'mcp_enabled'", [], |r| r.get::<_, String>(0)).unwrap_or_default() == "true"))
+        .await.map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::mcp_setup::self_test(enabled)).await.map_err(|e| e.to_string())
+}

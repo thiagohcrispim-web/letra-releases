@@ -19,6 +19,7 @@ import { refreshHealthIssues } from '@lib/health'
 import { LIBRARY_CHANGED } from '@lib/trash'
 import { runFirstAutoCollections } from '@lib/autoCollections'
 import { FontInfoPage } from '@features/fontinfo/FontInfoPage'
+import { McpPage } from '@features/mcp/McpPage'
 
 // Carregamentos podem se sobrepor (fim da indexação + ativação): só o mais recente vale.
 let loadSeq = 0
@@ -105,6 +106,7 @@ function AppRoutes() {
           <Route path="converter" element={<Converter />} />
           <Route path="settings" element={<Settings />} />
           <Route path="font-info" element={<FontInfoPage />} />
+          <Route path="mcp" element={<McpPage />} />
         </Route>
         <Route path="/studio" element={<StudioView />} />
         <Route path="*" element={<Navigate to="/" replace />} />
