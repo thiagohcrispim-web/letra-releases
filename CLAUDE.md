@@ -112,7 +112,9 @@ npm run lint                                      # 0 erros esperados
 - Pós-Fase 9 (antes da alpha): tags em lote (T), tags automáticas por pasta numerada e conteúdo,
   selos de formato, agrupar/ordenar, painel Mais filtros, textos de prévia salvos (Ctrl+T) e modos do
   mapa de glifos. Pasta real (41 mil arquivos no Google Drive): indexação de 43 min na 1ª vez.
-- Alpha 0.2.0-alpha.5 publicada no GitHub (Lixeira sempre pergunta, letras coladas na busca por imagem). Antes: 0.2.0-alpha.4 (Fases 10–13). Antes: 0.2.0-alpha.3 (correções da aba MCP). Antes: 0.2.0-alpha.2 (com o letra-mcp.exe). Antes: 0.2.0-alpha.1 (acima da 0.1.0 já publicada, para o atualizador não "voltar") (instalador assinado em release/, fora do git).
+- Alpha 0.2.0-alpha.6 publicada no GitHub (Identificar fonte na barra de baixo, cores de conflito/erro, novos Ajustes,
+  exportar/imprimir coleção, Copiar CSS, template na tela inicial do Studio, interruptor sem Tailwind). Antes: 0.2.0-alpha.5
+  (Lixeira sempre pergunta, letras coladas na busca por imagem). Antes: 0.2.0-alpha.4 (Fases 10–13). Antes: 0.2.0-alpha.3 (correções da aba MCP). Antes: 0.2.0-alpha.2 (com o letra-mcp.exe). Antes: 0.2.0-alpha.1 (acima da 0.1.0 já publicada, para o atualizador não "voltar") (instalador assinado em release/, fora do git).
 - Fase 9 — feita (ícone, apresentação, estados vazios, teclado e contraste, atualização automática,
   benchmark de 10 mil fontes; ver docs/validacao/VALIDACAO_FASE9.md). Pendente: medir abertura, memória e
   60 fps no PC da agência, publicar a release no GitHub.
